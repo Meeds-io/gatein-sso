@@ -19,8 +19,6 @@
 package org.picketlink.identity.federation.bindings.tomcat.sp;
 
 import static org.picketlink.common.util.StringUtil.isNotNull;
-import static org.picketlink.common.util.StringUtil.isNullOrEmpty;
-import static org.picketlink.identity.federation.bindings.tomcat.sp.AbstractSAML11SPRedirectFormAuthenticator.handleSAML11UnsolicitedResponseExtended;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -508,16 +506,25 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
       throw new IOException(ErrorCodes.VALIDATION_CHECK_FAILED);
     }
 
-    String samlVersion = getSAMLVersion(request);
-
-    if (!JBossSAMLConstants.VERSION_2_0.get().equals(samlVersion)) {
-      return handleSAML11UnsolicitedResponseExtended(request, response, this);
+    // A SAML response other than SAML 2.0 signs no one in
+    if (!isSAML2Response(request)) {
+      logger.warn("A SAML response that is not SAML 2.0 is refused.");
+      response.sendError(Response.SC_FORBIDDEN);
+      return AuthenticationResult.FAILED;
     }
 
     return toAuthenticationResult(handleSAML2Response(request, response));
   }
 
-  private boolean handleSAML2Response(Request request, HttpServletResponse response) throws IOException {
+  /**
+   * Handle a SAML 2.0 response through the configured handler chain.
+   *
+   * @param request Apache Catalina Request
+   * @param response Apache Catalina Response
+   * @return true if logged in in SAML SP side
+   * @throws IOException any I/O error in authentication process
+   */
+  boolean handleSAML2Response(Request request, HttpServletResponse response) throws IOException {
     Session session = request.getSessionInternal(true);
     String samlResponse = request.getParameter(GeneralConstants.SAML_RESPONSE_KEY);
     HTTPContext httpContext = new HTTPContext(request, response, context.getServletContext());
@@ -649,29 +656,22 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
     return localAuthentication(request, response);
   }
 
-  private String getSAMLVersion(Request request) {
+  /**
+   * Indicates whether the SAML response of the request is a SAML 2.0 one. A
+   * response whose version is absent or cannot be read is not.
+   *
+   * @param request Apache Catalina Request
+   * @return true if the response declares the SAML 2.0 version
+   */
+  private boolean isSAML2Response(Request request) {
     String samlResponse = request.getParameter(GeneralConstants.SAML_RESPONSE_KEY);
-    String version;
-
     try {
       Document samlDocument = toSAMLResponseDocument(samlResponse, "POST".equalsIgnoreCase(request.getMethod()));
       Element element = samlDocument.getDocumentElement();
-
-      // let's try SAML 2.0 Version attribute first
-      version = element.getAttribute("Version");
-
-      if (isNullOrEmpty(version)) {
-        // fallback to SAML 1.1 Minor and Major attributes
-        String minorVersion = element.getAttribute("MinorVersion");
-        String majorVersion = element.getAttribute("MajorVersion");
-
-        version = minorVersion + "." + majorVersion;
-      }
+      return JBossSAMLConstants.VERSION_2_0.get().equals(element.getAttribute("Version"));
     } catch (Exception e) {
-      throw new RuntimeException("Could not extract version from SAML Response.", e);
+      return false;
     }
-
-    return version;
   }
 
   protected boolean isPOSTBindingResponse() {
