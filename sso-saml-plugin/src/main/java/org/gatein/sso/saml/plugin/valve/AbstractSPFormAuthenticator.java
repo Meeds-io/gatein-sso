@@ -531,7 +531,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    * @param request Apache Catalina Request
    * @param response Apache Catalina Response
    * @param loginConfig Apache Catalina Login Config
-   * @return true if logged in in SAML SP side
+   * @return PASSED_CONSTRAINTS_NEED_REFRESH, PASSED or FAILED, as the handler of the response's SAML version returned it
    * @throws IOException any I/O error in authentication process
    */
   private AuthenticationResult handleSAMLResponse(Request request, Response response, LoginConfig loginConfig) throws IOException {

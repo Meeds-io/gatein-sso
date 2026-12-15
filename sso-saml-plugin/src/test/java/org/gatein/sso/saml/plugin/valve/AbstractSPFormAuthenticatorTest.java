@@ -109,6 +109,17 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertTrue(authenticator.registered);
   }
 
+  public void testSaml11ResponsePassedWithoutRestoreWhenSaveRestoreRequestDisabled() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED_CONSTRAINTS_NEED_REFRESH");
+    authenticator.matches = false;
+    authenticator.saveRestoreRequest = false;
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(saml11Response());
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    assertTrue(authenticator.registered);
+    assertEquals(0, authenticator.restoreCalls);
+  }
+
   public void testAlreadyAuthenticatedRequestPassed() throws Exception {
     RestoringAuthenticator authenticator = new RestoringAuthenticator("FAILED");
     authenticator.matches = false;
@@ -159,6 +170,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
     private boolean                    loggedOut;
 
+    private int                        restoreCalls;
+
     RestoringAuthenticator(String restoreResult) {
       this.restoreResult = AuthenticationResult.valueOf(restoreResult);
     }
@@ -179,6 +192,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
     @Override
     public AuthenticationResult restoreRequest(Request request, Session session) {
+      restoreCalls++;
       return restoreResult;
     }
 

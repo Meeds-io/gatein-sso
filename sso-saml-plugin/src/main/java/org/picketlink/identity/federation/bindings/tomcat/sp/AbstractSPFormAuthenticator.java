@@ -500,7 +500,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    * @param request
    * @param response
    * @param loginConfig
-   * @return
+   * @return PASSED_CONSTRAINTS_NEED_REFRESH, PASSED or FAILED, as the handler of the response's SAML version returned it
    * @throws IOException
    */
   private AuthenticationResult handleSAMLResponse(Request request, HttpServletResponse response) throws IOException {
