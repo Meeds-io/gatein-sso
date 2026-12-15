@@ -164,7 +164,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
   public void testSaml11ResponseRefusedWhenAlreadyAuthenticated() throws Exception {
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
     authenticator.matches = false;
-    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    Principal principal = mock(Principal.class);
+    when(request.getUserPrincipal()).thenReturn(principal);
     when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(saml11Response());
 
     assertRefused(authenticator);

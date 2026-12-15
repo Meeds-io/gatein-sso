@@ -509,7 +509,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
     // A SAML response other than SAML 2.0 signs no one in
     if (!isSAML2Response(request)) {
       logger.warn("A SAML response that is not SAML 2.0 is refused.");
-      response.sendError(Response.SC_FORBIDDEN);
+      response.sendError(HttpServletResponse.SC_FORBIDDEN);
       return AuthenticationResult.FAILED;
     }
 
