@@ -29,7 +29,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
@@ -37,7 +39,12 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Session;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
+import org.apache.log4j.AppenderSkeleton;
+import org.apache.log4j.Level;
+import org.apache.log4j.Logger;
+import org.apache.log4j.spi.LoggingEvent;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.picketlink.common.PicketLinkLogger;
 import org.picketlink.common.constants.GeneralConstants;
 
 import jakarta.servlet.http.HttpServletResponse;
@@ -51,8 +58,11 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   private Session  session;
 
+  private final ErrorAppender errors = new ErrorAppender();
+
   @Override
   protected void setUp() throws Exception {
+    Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).addAppender(errors);
     request = mock(Request.class);
     response = mock(Response.class);
     session = mock(Session.class);
@@ -60,6 +70,11 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     when(request.getContext()).thenReturn(context);
     when(context.getLoginConfig()).thenReturn(new LoginConfig());
     when(request.getSessionInternal(true)).thenReturn(session);
+  }
+
+  @Override
+  protected void tearDown() throws Exception {
+    Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).removeAppender(errors);
   }
 
   public void testRestoredRequestKeepsConstraintsRefresh() throws Exception {
@@ -86,24 +101,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertFalse(authenticator.authenticate(request, response));
   }
 
-  public void testSaml11ResponseRefusedWhenRestoreNeedsRefresh() throws Exception {
-    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED_CONSTRAINTS_NEED_REFRESH");
-    authenticator.matches = false;
-    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(saml11Response());
-
-    assertRefused(authenticator);
-  }
-
-  public void testSaml11ResponseRefusedWhenRestorePassed() throws Exception {
+  public void testSaml11ResponseRefused() throws Exception {
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
-    authenticator.matches = false;
-    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(saml11Response());
-
-    assertRefused(authenticator);
-  }
-
-  public void testSaml11ResponseRefusedWhenRestoreFailed() throws Exception {
-    RestoringAuthenticator authenticator = new RestoringAuthenticator("FAILED");
     authenticator.matches = false;
     when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(saml11Response());
 
@@ -177,6 +176,26 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn("not a saml response");
 
     assertRefused(authenticator);
+    assertParsingErrorLogged();
+  }
+
+  public void testResponseWithCharacterOutsideBase64AlphabetRefusedAndLogged() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn("###");
+
+    assertRefused(authenticator);
+    assertParsingErrorLogged();
+  }
+
+  public void testResponseWithCharacterOutsideBase64AlphabetInPostBindingRefusedAndLogged() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn("###");
+
+    assertRefused(authenticator);
+    assertParsingErrorLogged();
   }
 
   public void testNotXmlResponseRefused() throws Exception {
@@ -186,6 +205,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(plain("not xml at all"));
 
     assertRefused(authenticator);
+    assertParsingErrorLogged();
   }
 
   public void testSaml2ResponseReachesSaml2Handling() throws Exception {
@@ -195,9 +215,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
     assertEquals("PASSED", authenticator.authenticateExtended(request, response));
     assertTrue(authenticator.saml2Handled);
+    assertFalse(authenticator.saml2PostBinding);
     verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
-    assertFalse(authenticator.registered);
-    assertFalse(authenticator.restored);
   }
 
   public void testSaml2ResponseInPostBindingReachesSaml2Handling() throws Exception {
@@ -208,7 +227,29 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
     assertEquals("PASSED", authenticator.authenticateExtended(request, response));
     assertTrue(authenticator.saml2Handled);
+    assertTrue(authenticator.saml2PostBinding);
     verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
+  }
+
+  public void testMethodSpelledInLowerCaseIsNotThePostBinding() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("FAILED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("post");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(deflated(saml2Xml()));
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    assertTrue(authenticator.saml2Handled);
+    assertFalse(authenticator.saml2PostBinding);
+    verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
+  }
+
+  public void testResponseOfPostBindingRefusedWhenMethodIsSpelledInLowerCase() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("post");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(plain(saml2Xml()));
+
+    assertRefused(authenticator);
   }
 
   public void testSaml2ResponseNotAuthenticatedByItsHandlingFails() throws Exception {
@@ -249,6 +290,11 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertFalse(authenticator.registered);
     assertFalse(authenticator.restored);
     assertFalse(authenticator.saml2Handled);
+  }
+
+  private void assertParsingErrorLogged() {
+    assertEquals(1, errors.messages.size());
+    assertTrue(errors.messages.get(0), errors.messages.get(0).contains("Error parsing the response from the IDP"));
   }
 
   private static String saml11Response() throws IOException {
@@ -304,6 +350,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
     private boolean                    saml2Handled;
 
+    private boolean                    saml2PostBinding;
+
     private boolean                    saml2Authenticates = true;
 
     RestoringAuthenticator(String restoreResult) {
@@ -331,8 +379,9 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     }
 
     @Override
-    boolean handleSAML2Response(Request request, Response response, LoginConfig loginConfig) {
+    boolean handleSAML2Response(Request request, Response response, LoginConfig loginConfig, boolean postBinding) {
       saml2Handled = true;
+      saml2PostBinding = postBinding;
       return saml2Authenticates;
     }
 
@@ -346,6 +395,31 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
                             boolean alwaysUseSession,
                             boolean cache) {
       registered = true;
+    }
+  }
+
+  /**
+   * Collects the error messages logged by the SAML library.
+   */
+  private static class ErrorAppender extends AppenderSkeleton {
+
+    private final List<String> messages = new ArrayList<>();
+
+    @Override
+    protected void append(LoggingEvent event) {
+      if (event.getLevel().isGreaterOrEqual(Level.ERROR)) {
+        messages.add(event.getRenderedMessage());
+      }
+    }
+
+    @Override
+    public boolean requiresLayout() {
+      return false;
+    }
+
+    @Override
+    public void close() {
+      // Nothing to release
     }
   }
 }

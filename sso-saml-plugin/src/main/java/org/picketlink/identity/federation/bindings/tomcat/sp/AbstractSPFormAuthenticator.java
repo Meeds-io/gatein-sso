@@ -474,17 +474,15 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
   }
 
   private Document toSAMLResponseDocument(String samlResponse, boolean isPostBinding) throws ParsingException {
-    InputStream dataStream = null;
-
-    if (isPostBinding) {
-      // deal with SAML response from IDP
-      dataStream = PostBindingUtil.base64DecodeAsStream(samlResponse);
-    } else {
-      // deal with SAML response from IDP
-      dataStream = RedirectBindingUtil.base64DeflateDecode(samlResponse);
-    }
-
     try {
+      InputStream dataStream;
+      if (isPostBinding) {
+        // deal with SAML response from IDP
+        dataStream = PostBindingUtil.base64DecodeAsStream(samlResponse);
+      } else {
+        // deal with SAML response from IDP
+        dataStream = RedirectBindingUtil.base64DeflateDecode(samlResponse);
+      }
       return DocumentUtil.getDocument(dataStream);
     } catch (Exception e) {
       logger.samlResponseFromIDPParsingFailed();
@@ -498,7 +496,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    * @param request
    * @param response
    * @param loginConfig
-   * @return PASSED_CONSTRAINTS_NEED_REFRESH, PASSED or FAILED, as the handler of the response's SAML version returned it
+   * @return FAILED for a response other than SAML 2.0, else the result of its SAML 2.0 handling
    * @throws IOException
    */
   private AuthenticationResult handleSAMLResponse(Request request, HttpServletResponse response) throws IOException {
@@ -506,14 +504,16 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
       throw new IOException(ErrorCodes.VALIDATION_CHECK_FAILED);
     }
 
+    // The version check and the processing of the response decode it with this binding
+    boolean postBinding = "POST".equals(request.getMethod());
     // A SAML response other than SAML 2.0 signs no one in
-    if (!isSAML2Response(request)) {
+    if (!isSAML2Response(request, postBinding)) {
       logger.warn("A SAML response that is not SAML 2.0 is refused.");
       response.sendError(HttpServletResponse.SC_FORBIDDEN);
       return AuthenticationResult.FAILED;
     }
 
-    return toAuthenticationResult(handleSAML2Response(request, response));
+    return toAuthenticationResult(handleSAML2Response(request, response, postBinding));
   }
 
   /**
@@ -521,10 +521,11 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    *
    * @param request Apache Catalina Request
    * @param response Apache Catalina Response
+   * @param postBinding true if the response is carried by the POST binding
    * @return true if logged in in SAML SP side
    * @throws IOException any I/O error in authentication process
    */
-  boolean handleSAML2Response(Request request, HttpServletResponse response) throws IOException {
+  boolean handleSAML2Response(Request request, HttpServletResponse response, boolean postBinding) throws IOException {
     Session session = request.getSessionInternal(true);
     String samlResponse = request.getParameter(GeneralConstants.SAML_RESPONSE_KEY);
     HTTPContext httpContext = new HTTPContext(request, response, context.getServletContext());
@@ -536,8 +537,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
 
     try {
       ServiceProviderSAMLResponseProcessor responseProcessor =
-                                                             new ServiceProviderSAMLResponseProcessor(request.getMethod()
-                                                                                                             .equals("POST"),
+                                                             new ServiceProviderSAMLResponseProcessor(postBinding,
                                                                                                       serviceURL,
                                                                                                       this.picketLinkConfiguration);
       if (auditHelper != null) {
@@ -661,12 +661,13 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    * response whose version is absent or cannot be read is not.
    *
    * @param request Apache Catalina Request
+   * @param postBinding true if the response is carried by the POST binding
    * @return true if the response declares the SAML 2.0 version
    */
-  private boolean isSAML2Response(Request request) {
+  private boolean isSAML2Response(Request request, boolean postBinding) {
     String samlResponse = request.getParameter(GeneralConstants.SAML_RESPONSE_KEY);
     try {
-      Document samlDocument = toSAMLResponseDocument(samlResponse, "POST".equalsIgnoreCase(request.getMethod()));
+      Document samlDocument = toSAMLResponseDocument(samlResponse, postBinding);
       Element element = samlDocument.getDocumentElement();
       return JBossSAMLConstants.VERSION_2_0.get().equals(element.getAttribute("Version"));
     } catch (Exception e) {
