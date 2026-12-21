@@ -44,6 +44,7 @@ import org.apache.catalina.authenticator.Constants;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.gatein.sso.saml.plugin.SamlResponseFixture;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -81,6 +82,8 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   private SamlResponseFixture          fixture;
 
+  private Context                      context;
+
   private Request                      request;
 
   private Response                     response;
@@ -97,6 +100,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   @Override
   protected void setUp() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     directory = Files.createTempDirectory(Path.of("target"), "saml-signature-");
     fixture = SamlResponseFixture.create(directory);
     SamlResponseFixture.RecordingHandler.clear();
@@ -119,7 +123,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     when(session.getSession()).thenReturn(httpSession);
     when(session.isValid()).thenReturn(true);
 
-    Context context = mock(Context.class);
+    context = mock(Context.class);
     when(context.getServletContext()).thenReturn(servletContext);
     when(context.getLoginConfig()).thenReturn(new LoginConfig());
 
@@ -137,13 +141,12 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     when(container.getComponentInstanceOfType(RolesExtractor.class)).thenReturn(mock(RolesExtractor.class));
     portalContainer.when(PortalContainer::getInstance).thenReturn(container);
 
-    authenticator = new ChainAuthenticator(context);
-    authenticator.setConfigFile(fixture.configurationFile());
-    authenticator.testStart();
+    authenticator = startAuthenticator(fixture.configurationFile());
   }
 
   @Override
   protected void tearDown() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     if (portalContainer != null) {
       portalContainer.close();
     }
@@ -210,7 +213,8 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     assertRefusedWithForbiddenStatus();
   }
 
-  public void testLogoutRequestWithLogoutParameterReachesTheChain() throws Exception {
+  public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
     when(request.getMethod()).thenReturn("POST");
     when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
@@ -220,6 +224,216 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     assertEquals("PASSED", authenticator.authenticateExtended(request, response));
     verify(response, never()).sendError(anyInt());
     assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
+  }
+
+  public void testLogoutRequestWithLogoutParameterIsRefusedByDefault() throws Exception {
+    receiveLogoutRequestByPost(fixture.signedLogoutRequest());
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestWithLogoutParameterIsRefusedWhenBackChannelLogoutIsDisabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "false");
+    receiveLogoutRequestByPost(fixture.signedLogoutRequest());
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    receiveResponseByPost(fixture.signedResponse());
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
+    receiveResponseByPost(fixture.signedLogoutRequest());
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestInResponseParameterByGetIsRefused() throws Exception {
+    receiveResponseByGet(fixture.signedLogoutRequest());
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testUnsignedLogoutRequestByPostIsRefusedBeforeTheOtherHandlers() throws Exception {
+    startWithValidationLast();
+    receiveLogoutRequestByPost(fixture.unsignedLogoutRequest());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedLogoutRequestByGetIsRefusedBeforeTheOtherHandlers() throws Exception {
+    startWithValidationLast();
+    receiveLogoutRequestByGet(fixture.unsignedLogoutRequest());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByPostIsRefusedBeforeTheOtherHandlers() throws Exception {
+    startWithValidationLast();
+    receiveResponseByPost(fixture.unsignedResponse());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByGetIsRefusedBeforeTheOtherHandlers() throws Exception {
+    startWithValidationLast();
+    receiveResponseByGet(fixture.unsignedResponse());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testSignedResponseReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    startWithValidationLast();
+    receiveResponseByPost(fixture.signedResponse());
+
+    assertSignedIn(authenticator.authenticateExtended(request, response));
+  }
+
+  public void testSignedLogoutRequestByPostReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    startWithValidationLast();
+    receiveLogoutRequestByPost(fixture.signedLogoutRequest());
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    verify(response, never()).sendError(anyInt());
+    assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
+  }
+
+  public void testSignedLogoutRequestByGetReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    startWithValidationLast();
+    receiveLogoutRequestByGet(fixture.signedLogoutRequest());
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    verify(response, never()).sendError(anyInt());
+    assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
+  }
+
+  public void testSignedLogoutResponseReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    startWithValidationLast();
+    receiveResponseByPost(fixture.signedLogoutResponse());
+
+    authenticator.authenticateExtended(request, response);
+    verify(response, never()).sendError(anyInt());
+    assertEquals(List.of("StatusResponseType"), SamlResponseFixture.RecordingHandler.handled());
+  }
+
+  public void testValidationHandlerIsFirstWhateverItsConfiguredPosition() throws Exception {
+    authenticator = startAuthenticator(fixture.configurationFile(true,
+                                                                 SamlResponseFixture.RECORDING_HANDLER,
+                                                                 SamlResponseFixture.VALIDATION_HANDLER,
+                                                                 SamlResponseFixture.AUTHENTICATION_HANDLER));
+
+    assertEquals(List.of(SamlResponseFixture.VALIDATION_HANDLER,
+                         SamlResponseFixture.RECORDING_HANDLER,
+                         SamlResponseFixture.AUTHENTICATION_HANDLER),
+                 authenticator.handlerTypes());
+  }
+
+  public void testHandlersWithoutValidationHandlerKeepTheConfiguredOrder() throws Exception {
+    authenticator = startAuthenticator(fixture.configurationFile(true,
+                                                                 SamlResponseFixture.RECORDING_HANDLER,
+                                                                 SamlResponseFixture.AUTHENTICATION_HANDLER));
+
+    assertEquals(List.of(SamlResponseFixture.RECORDING_HANDLER, SamlResponseFixture.AUTHENTICATION_HANDLER),
+                 authenticator.handlerTypes());
+  }
+
+  public void testUnsignedResponseIsHandledAsBeforeWhenSignaturesAreOff() throws Exception {
+    authenticator = startAuthenticator(fixture.configurationFile(false,
+                                                                 SamlResponseFixture.RECORDING_HANDLER,
+                                                                 SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                                                 SamlResponseFixture.VALIDATION_HANDLER));
+    receiveResponseByPost(fixture.unsignedResponse());
+
+    assertSignedIn(authenticator.authenticateExtended(request, response));
+  }
+
+  public void testUnsignedResponseByPostIsRefusedBeforeTheAuthenticationHandler() throws Exception {
+    startWithAuthenticationBeforeValidation();
+    receiveResponseByPost(fixture.unsignedResponse());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByGetIsRefusedBeforeTheAuthenticationHandler() throws Exception {
+    startWithAuthenticationBeforeValidation();
+    receiveResponseByGet(fixture.unsignedResponse());
+
+    assertRefusedByTheChain();
+  }
+
+  public void testLogoutRequestSignedInTheQueryStringReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    startWithValidationLast();
+    String xml = fixture.unsignedLogoutRequest();
+    receiveLogoutRequestByRedirect(xml, fixture.signedRedirectQuery(xml));
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    verify(response, never()).sendError(anyInt());
+    assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
+  }
+
+  public void testLogoutRequestSignedInTheQueryStringWithAnUntrustedKeyIsRefusedBeforeTheOtherHandlers() throws Exception {
+    startWithValidationLast();
+    String xml = fixture.unsignedLogoutRequest();
+    receiveLogoutRequestByRedirect(xml, fixture.redirectQuerySignedWithUntrustedKey(xml));
+
+    assertRefusedByTheChain();
+  }
+
+  private void startWithAuthenticationBeforeValidation() throws Exception {
+    authenticator = startAuthenticator(fixture.configurationFile(true,
+                                                                 SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                                                 SamlResponseFixture.VALIDATION_HANDLER,
+                                                                 SamlResponseFixture.RECORDING_HANDLER));
+  }
+
+  /**
+   * A logout request of the redirect binding whose signature is in the query
+   * string, as the validation handler reads it
+   */
+  private void receiveLogoutRequestByRedirect(String xml, String queryString) throws IOException {
+    when(request.getMethod()).thenReturn("GET");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(xml));
+    when(request.getQueryString()).thenReturn(queryString);
+    when(request.getParameterMap()).thenReturn(Map.of(GeneralConstants.SAML_REQUEST_KEY,
+                                                      new String[] { SamlResponseFixture.redirectBinding(xml) },
+                                                      GeneralConstants.SAML_SIG_ALG_REQUEST_KEY,
+                                                      new String[] { "" },
+                                                      GeneralConstants.SAML_SIGNATURE_REQUEST_KEY,
+                                                      new String[] { "" }));
+  }
+
+  private void startWithValidationLast() throws Exception {
+    authenticator = startAuthenticator(fixture.configurationFile(true,
+                                                                 SamlResponseFixture.RECORDING_HANDLER,
+                                                                 SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                                                 SamlResponseFixture.VALIDATION_HANDLER));
+  }
+
+  private ChainAuthenticator startAuthenticator(String configurationFile) throws Exception {
+    ChainAuthenticator started = new ChainAuthenticator(context);
+    started.setConfigFile(configurationFile);
+    started.testStart();
+    return started;
+  }
+
+  private void receiveLogoutRequestByPost(String xml) {
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(xml));
+  }
+
+  private void receiveLogoutRequestByGet(String xml) throws IOException {
+    when(request.getMethod()).thenReturn("GET");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(xml));
   }
 
   private void receiveResponseInRequestParameterByPost(String xml) {
@@ -263,6 +477,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     verify(errorPage).forward(any(), any());
     verify(response, never()).sendError(anyInt());
     assertNotSignedIn();
+    assertNull(sessionAttributes.get(GeneralConstants.PRINCIPAL_ID));
   }
 
   /**
@@ -298,6 +513,10 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
     String authenticateExtended(Request request, HttpServletResponse response) throws IOException {
       return doAuthenticateExtended(request, response).name();
+    }
+
+    List<String> handlerTypes() {
+      return chain.handlers().stream().map(handler -> handler.getClass().getName()).toList();
     }
 
     @Override

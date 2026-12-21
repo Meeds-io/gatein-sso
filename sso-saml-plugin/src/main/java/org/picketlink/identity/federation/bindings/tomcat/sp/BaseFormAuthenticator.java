@@ -45,6 +45,7 @@ import org.apache.catalina.authenticator.FormAuthenticator;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.gatein.sso.saml.plugin.SAMLHandlerChainOrder;
 import org.picketlink.common.ErrorCodes;
 import org.picketlink.common.PicketLinkLogger;
 import org.picketlink.common.PicketLinkLoggerFactory;
@@ -664,7 +665,8 @@ public abstract class BaseFormAuthenticator extends FormAuthenticator {
         handlers = ConfigurationUtil.getHandlers(servletContext.getResourceAsStream(handlerConfigFileName));
       }
 
-      chain.addAll(HandlerUtil.getHandlers(handlers));
+      // The signature validation handlers come first, whatever the configured order
+      chain.addAll(SAMLHandlerChainOrder.signatureValidationFirst(HandlerUtil.getHandlers(handlers)));
 
       this.initKeyProvider(context);
       this.populateChainConfig();

@@ -45,6 +45,8 @@ import org.apache.log4j.Level;
 import org.apache.log4j.Logger;
 import org.apache.log4j.spi.LoggingEvent;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.gatein.sso.saml.plugin.LogCapture;
+import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.picketlink.common.PicketLinkLogger;
 import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.config.federation.PicketLinkType;
@@ -72,9 +74,13 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   private final ErrorAppender errors = new ErrorAppender();
 
+  private final LogCapture    checksLog = new LogCapture(SAMLMessageChecks.class);
+
   @Override
   protected void setUp() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).addAppender(errors);
+    checksLog.start();
     request = mock(Request.class);
     response = mock(Response.class);
     session = mock(Session.class);
@@ -86,7 +92,9 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   @Override
   protected void tearDown() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).removeAppender(errors);
+    checksLog.stop();
   }
 
   public void testRestoredRequestKeepsConstraintsRefresh() throws Exception {
@@ -264,7 +272,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertLogoutParameterWarningLogged();
   }
 
-  public void testLogoutRequestWithLogoutParameterReachesTheHandlers() throws Exception {
+  public void testLogoutRequestWithLogoutParameterReachesTheHandlersWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
     authenticator.matches = false;
     SAML2Handler handler = mock(SAML2Handler.class);
@@ -279,6 +288,93 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
     assertTrue(errors.warnings.isEmpty());
     assertFalse(authenticator.saml2Handled);
+  }
+
+  public void testLogoutRequestWithLogoutParameterByPostIsRefusedByDefault() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain(logoutRequestXml()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefused(authenticator);
+    assertBackChannelLogoutWarningLogged();
+    verifyNoInteractions(handler);
+  }
+
+  public void testLogoutRequestWithLogoutParameterByGetIsRefusedByDefault() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("GET");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(deflated(logoutRequestXml()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefused(authenticator);
+    assertBackChannelLogoutWarningLogged();
+    verifyNoInteractions(handler);
+  }
+
+  public void testLogoutRequestWithLogoutParameterIsRefusedWhenBackChannelLogoutIsDisabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "false");
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain(logoutRequestXml()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefused(authenticator);
+    assertBackChannelLogoutWarningLogged();
+    verifyNoInteractions(handler);
+  }
+
+  public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(plain(saml2Xml()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    assertRefused(authenticator);
+    assertLogoutParameterWarningLogged();
+  }
+
+  public void testLogoutRequestInResponseParameterByGetIsRefused() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("GET");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(deflated(logoutRequestXml()));
+
+    assertRefused(authenticator);
+    assertResponseParameterWarningLogged();
+  }
+
+  public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(plain(logoutRequestXml()));
+
+    assertRefused(authenticator);
+    assertResponseParameterWarningLogged();
+  }
+
+  public void testLogoutRequestInResponseParameterIsRefusedForAnAuthenticatedUser() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(deflated(logoutRequestXml()));
+
+    assertRefused(authenticator);
+    assertResponseParameterWarningLogged();
   }
 
   public void testResponseInRequestParameterByGetIsRefused() throws Exception {
@@ -307,6 +403,47 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     verifyNoInteractions(handler);
   }
 
+  public void testAuthenticationRequestInRequestParameterByPostIsRefused() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain(authenticationRequestXml()));
+
+    assertRefused(authenticator);
+    assertNoErrorLogged();
+    assertRequestParameterWarningLogged();
+    verifyNoInteractions(handler);
+  }
+
+  public void testAuthenticationRequestInRequestParameterByGetIsRefused() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("GET");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(deflated(authenticationRequestXml()));
+
+    assertRefused(authenticator);
+    assertNoErrorLogged();
+    assertRequestParameterWarningLogged();
+    verifyNoInteractions(handler);
+  }
+
+  public void testResponseParameterOfAnUnknownMessageByPostIsRefusedWithoutAnError() throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    authenticator.matches = false;
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(plain("<unknown Version=\"2.0\"/>"));
+
+    assertRefused(authenticator);
+    assertUnreadableMessageLoggedAtDebug();
+    assertResponseParameterWarningLogged();
+  }
+
   public void testNonXmlRequestParameterByPostIsRefused() throws Exception {
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
     authenticator.matches = false;
@@ -316,7 +453,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain("not xml"));
 
     assertRefused(authenticator);
-    assertParsingErrorLogged();
+    assertUnreadableMessageLoggedAtDebug();
     assertRequestParameterWarningLogged();
     verifyNoInteractions(handler);
   }
@@ -330,7 +467,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain(logoutRequestXml()));
 
     assertRefused(authenticator);
-    assertParsingErrorLogged();
+    assertUnreadableMessageLoggedAtDebug();
     assertRequestParameterWarningLogged();
     verifyNoInteractions(handler);
   }
@@ -451,6 +588,20 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertFalse(authenticator.saml2Handled);
   }
 
+  private void assertNoErrorLogged() {
+    assertTrue(errors.messages.isEmpty());
+    assertTrue(checksLog.errors().isEmpty());
+  }
+
+  /**
+   * An unreadable message is logged at debug level, never as an error
+   */
+  private void assertUnreadableMessageLoggedAtDebug() {
+    assertTrue(errors.messages.isEmpty());
+    assertEquals(List.of(), checksLog.errors());
+    assertEquals(List.of("The SAML message cannot be read."), checksLog.debugs());
+  }
+
   private void assertParsingErrorLogged() {
     assertEquals(1, errors.messages.size());
     assertTrue(errors.messages.get(0), errors.messages.get(0).contains("Error parsing the response from the IDP"));
@@ -458,6 +609,14 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   private void assertRequestParameterWarningLogged() {
     assertEquals(List.of("SAML message refused: unexpected kind for the SAML request parameter."), errors.warnings);
+  }
+
+  private void assertResponseParameterWarningLogged() {
+    assertEquals(List.of("SAML message refused: unexpected kind for the SAML response parameter."), errors.warnings);
+  }
+
+  private void assertBackChannelLogoutWarningLogged() {
+    assertEquals(List.of("SAML message refused: back-channel logout is not enabled (gatein.sso.saml.backchannel.logout.enabled)."), errors.warnings);
   }
 
   private void assertLogoutParameterWarningLogged() {
@@ -493,6 +652,13 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
         + "<saml:Issuer xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\">idp</saml:Issuer>"
         + "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>"
         + "</samlp:Response>";
+  }
+
+  private static String authenticationRequestXml() {
+    return "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" "
+        + "ID=\"_authn1\" Version=\"2.0\" IssueInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:Issuer xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\">idp</saml:Issuer>"
+        + "</samlp:AuthnRequest>";
   }
 
   private static String logoutRequestXml() {

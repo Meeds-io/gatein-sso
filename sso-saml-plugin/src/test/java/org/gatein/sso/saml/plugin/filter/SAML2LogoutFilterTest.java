@@ -18,20 +18,38 @@
  */
 package org.gatein.sso.saml.plugin.filter;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.gatein.sso.saml.plugin.SAMLMessageChecks;
+import org.gatein.sso.saml.plugin.SamlResponseFixture;
 import org.mockito.internal.verification.VerificationModeFactory;
 import org.picketlink.common.constants.GeneralConstants;
+import org.picketlink.identity.federation.web.core.SessionManager;
+import org.picketlink.identity.federation.web.handlers.saml2.SAML2LogOutHandler;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.FilterConfig;
+import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,6 +57,41 @@ import jakarta.servlet.http.HttpSession;
 import junit.framework.TestCase;
 
 public class SAML2LogoutFilterTest extends TestCase {
+
+  /**
+   * The back-channel logout parameter of a logout request
+   */
+  private static final String   LOGOUT_PARAMETER = SAML2LogOutHandler.BACK_CHANNEL_LOGOUT;
+
+  private Path                  directory;
+
+  private SamlResponseFixture   fixture;
+
+  private HttpServletRequest    request;
+
+  private HttpServletResponse   response;
+
+  private HttpSession           httpSession;
+
+  private RequestDispatcher     errorPage;
+
+  private final Map<String, Object> sessionAttributes = new HashMap<>();
+
+  @Override
+  protected void setUp() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    SamlResponseFixture.RecordingHandler.clear();
+  }
+
+  @Override
+  protected void tearDown() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    if (directory != null) {
+      try (Stream<Path> files = Files.walk(directory)) {
+        files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+      }
+    }
+  }
 
   public void testLogoutProcessStep1() throws Exception {
     // Given
@@ -148,5 +201,360 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     verify(chain, VerificationModeFactory.times(1)).doFilter(request, response);
     verify(httpSession, VerificationModeFactory.times(1)).invalidate();
+  }
+
+  public void testUnsignedLogoutRequestByPostIsRefusedBeforeTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedLogoutRequestByGetIsRefusedBeforeTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().unsignedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByPostIsRefusedBeforeTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByGetIsRefusedBeforeTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().unsignedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByPostIsRefusedBeforeTheAuthenticationHandler() throws Exception {
+    SAML2LogoutFilter filter = startFilter(authenticationBeforeValidation());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedResponseByGetIsRefusedBeforeTheAuthenticationHandler() throws Exception {
+    SAML2LogoutFilter filter = startFilter(authenticationBeforeValidation());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().unsignedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testAuthenticationRequestInRequestParameterByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedAuthenticationRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testAuthenticationRequestInRequestParameterByGetIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().unsignedAuthenticationRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedLogoutRequestByPostReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testSignedLogoutRequestByGetReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().signedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testSignedResponseReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("ResponseType");
+  }
+
+  public void testSignedLogoutResponseReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("StatusResponseType");
+  }
+
+  public void testLogoutRequestSignedInTheQueryStringReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("GET");
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignatureInTheQueryString(xml, fixture().signedRedirectQuery(xml));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testLogoutRequestSignedInTheQueryStringWithAnUntrustedKeyIsRefusedBeforeTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    receivePortalLogoutRequest("GET");
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignatureInTheQueryString(xml, fixture().redirectQuerySignedWithUntrustedKey(xml));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestInResponseParameterByGetIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().signedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testResponseInRequestParameterByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testResponseInRequestParameterByGetIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(fixture().signedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutResponseInRequestParameterByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestWithLogoutParameterIsRefusedByDefault() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestWithLogoutParameterIsRefusedWhenBackChannelLogoutIsDisabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "false");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedResponse()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  private SamlResponseFixture fixture() throws Exception {
+    if (fixture == null) {
+      directory = Files.createTempDirectory(Path.of("target"), "saml-filter-");
+      fixture = SamlResponseFixture.create(directory);
+    }
+    return fixture;
+  }
+
+  private String validationLast() throws Exception {
+    return fixture().configurationFile(true,
+                                       SamlResponseFixture.RECORDING_HANDLER,
+                                       SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                       SamlResponseFixture.VALIDATION_HANDLER);
+  }
+
+  private String authenticationBeforeValidation() throws Exception {
+    return fixture().configurationFile(true,
+                                       SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                       SamlResponseFixture.VALIDATION_HANDLER,
+                                       SamlResponseFixture.RECORDING_HANDLER);
+  }
+
+  /**
+   * A logout request of the redirect binding whose signature is in the query
+   * string, as the validation handler reads it
+   */
+  private void receiveSignatureInTheQueryString(String xml, String queryString) throws Exception {
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.redirectBinding(xml));
+    when(request.getQueryString()).thenReturn(queryString);
+    when(request.getParameterMap()).thenReturn(Map.of(GeneralConstants.SAML_REQUEST_KEY,
+                                                      new String[] { SamlResponseFixture.redirectBinding(xml) },
+                                                      GeneralConstants.SAML_SIG_ALG_REQUEST_KEY,
+                                                      new String[] { "" },
+                                                      GeneralConstants.SAML_SIGNATURE_REQUEST_KEY,
+                                                      new String[] { "" }));
+  }
+
+  private String validationFirst() throws Exception {
+    return fixture().configurationFile(true, SamlResponseFixture.VALIDATION_HANDLER, SamlResponseFixture.RECORDING_HANDLER);
+  }
+
+  /**
+   * Starts the filter the way the container starts it, with its configuration
+   * read from a generated file.
+   */
+  private SAML2LogoutFilter startFilter(String configurationFile) throws Exception {
+    FilterConfig filterConfig = mock(FilterConfig.class);
+    ServletContext servletContext = mock(ServletContext.class);
+    when(filterConfig.getServletContext()).thenReturn(servletContext);
+    when(servletContext.getServletContextName()).thenReturn("portal");
+    when(servletContext.getContextPath()).thenReturn("/portal");
+    SAML2LogoutFilter filter = spy(new SAML2LogoutFilter());
+    doReturn(configurationFile).when(filter).getInitParameter("CONFIG_FILE");
+    doReturn("users").when(filter).getInitParameter(GeneralConstants.ROLES);
+    filter.init(filterConfig);
+    return filter;
+  }
+
+  /**
+   * A request of the logout of the portal, in the first step of the logout, that
+   * receives a SAML message
+   */
+  private void receivePortalLogoutRequest(String method) {
+    request = mock(HttpServletRequest.class);
+    response = mock(HttpServletResponse.class);
+    httpSession = mock(HttpSession.class);
+    errorPage = mock(RequestDispatcher.class);
+    when(request.getRequestURI()).thenReturn("/portal/logout");
+    when(request.getRemoteUser()).thenReturn("root");
+    when(request.getMethod()).thenReturn(method);
+    when(request.getSession()).thenReturn(httpSession);
+    when(request.getSession(true)).thenReturn(httpSession);
+    when(request.getRequestDispatcher(anyString())).thenReturn(errorPage);
+    ServletContext sessionContext = mock(ServletContext.class);
+    when(sessionContext.getContextPath()).thenReturn("/portal");
+    SessionManager sessionManager = new SessionManager(sessionContext, listener -> {
+      // The session listener is not needed
+    });
+    when(sessionContext.getAttribute("SESSION_MANAGER")).thenReturn(sessionManager);
+    when(httpSession.getServletContext()).thenReturn(sessionContext);
+    when(request.getSession(false)).thenReturn(httpSession);
+    sessionAttributes.clear();
+    when(httpSession.getAttribute(anyString())).thenAnswer(invocation -> sessionAttributes.get(invocation.<String> getArgument(0)));
+    doAnswer(invocation -> sessionAttributes.put(invocation.getArgument(0), invocation.getArgument(1))).when(httpSession)
+                                                                                                        .setAttribute(anyString(), any());
+  }
+
+  /**
+   * The chain refuses the message: the processing fails, and the user is
+   * forwarded to the error page of the configuration
+   */
+  private void assertRefusedByTheChain() throws Exception {
+    assertTrue(SamlResponseFixture.RecordingHandler.handled().isEmpty());
+    verify(errorPage).forward(any(), any());
+    verify(response, never()).sendError(anyInt());
+    assertNull(sessionAttributes.get(GeneralConstants.PRINCIPAL_ID));
+  }
+
+  /**
+   * The filter refuses the message with a forbidden status before the chain
+   * processes it
+   */
+  private void assertRefusedWithForbiddenStatus() throws Exception {
+    assertTrue(SamlResponseFixture.RecordingHandler.handled().isEmpty());
+    verify(response).sendError(HttpServletResponse.SC_FORBIDDEN);
+    verify(errorPage, never()).forward(any(), any());
+    verify(httpSession, never()).setAttribute(eq(SAML2LogoutFilter.SAML_LOGOUT_ATTRIBUTE), any());
+    assertNull(sessionAttributes.get(GeneralConstants.PRINCIPAL_ID));
+  }
+
+  private void assertHandled(String type) throws Exception {
+    assertEquals(List.of(type), SamlResponseFixture.RecordingHandler.handled());
+    verify(response, never()).sendError(anyInt());
+    verify(errorPage, never()).forward(any(), any());
   }
 }
