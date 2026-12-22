@@ -89,6 +89,15 @@ public class SAMLMessageChecksTest extends TestCase {
     assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
   }
 
+  public void testSignatureWithoutAMessageInTheQueryStringIsRefused() {
+    Map<String, String[]> parameters = parameters(GeneralConstants.SAML_RESPONSE_KEY, MESSAGE);
+    receive("GET",
+            SamlResponseFixture.queryParameter(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, SIGNATURE),
+            parameters);
+
+    assertTrue(isRefused(request));
+  }
+
   public void testRequestWithoutSignatureIsNotRefused() {
     Map<String, String[]> parameters = new HashMap<>();
     parameters.put(GeneralConstants.SAML_REQUEST_KEY, new String[] { MESSAGE });

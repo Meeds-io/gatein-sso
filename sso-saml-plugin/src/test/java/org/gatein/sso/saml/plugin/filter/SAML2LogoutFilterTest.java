@@ -451,6 +451,19 @@ public class SAML2LogoutFilterTest extends TestCase {
     assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
+  public void testSignedRedirectMessageMissingFromTheQueryStringIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().signedLogoutResponse();
+    receiveSignedRedirect("GET",
+                          SamlResponseFixture.queryParameter(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, "other"),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
+                                                                 SamlResponseFixture.redirectBinding(xml)));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
+  }
+
   public void testSignedRedirectRequestWithADuplicatedSignatureIsRefused() throws Exception {
     SAML2LogoutFilter filter = startFilter(validationLast());
     String xml = fixture().unsignedLogoutRequest();
