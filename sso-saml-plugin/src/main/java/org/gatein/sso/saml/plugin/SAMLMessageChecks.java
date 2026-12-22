@@ -70,9 +70,13 @@ public final class SAMLMessageChecks {
    * request accepted this way is processed without its signature checked. An
    * empty or missing list accepts no back-channel message. Each entry is an IP
    * address literal: a host name is never resolved and a range is not
-   * supported. The address compared is the remote address of the request:
-   * behind a reverse proxy it is the address of the proxy, unless the container
-   * restores the address of the client (Tomcat {@code RemoteIpValve}).
+   * supported. The address compared is the remote address of the request. The
+   * platform's Tomcat ships {@code RemoteIpValve}, which replaces it with the
+   * value of the {@code X-Forwarded-For} header when the direct peer is one of
+   * its trusted proxies ({@code internalProxies}, by default every private
+   * range): {@code internalProxies} must therefore be restricted to the real
+   * reverse proxies before the back-channel logout is enabled. The zone of an
+   * IPv6 address is not compared.
    */
   public static final String  BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY =
                                                                              "gatein.sso.saml.backchannel.logout.allowed.addresses";
@@ -133,11 +137,14 @@ public final class SAMLMessageChecks {
                                                    Pattern.compile("((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)");
 
   /**
-   * The characters of an IPv6 address, with its optional zone. A host name,
-   * with or without a port, does not match.
+   * The characters of an IPv6 address, with its optional zone: before the zone,
+   * a text that holds a colon and does not start with a dot. A host name with no
+   * colon does not match. A text such as {@code cafe:8080} matches and is then
+   * refused by {@link InetAddress#getByName}, which looks up no text that starts
+   * with a hexadecimal digit or a colon and holds a colon.
    */
   private static final Pattern        IPV6_LITERAL                     =
-                                                   Pattern.compile("[0-9a-fA-F.]*:[0-9a-fA-F:.]*(%[0-9a-zA-Z_.-]+)?");
+                                                   Pattern.compile("(?=[^%]*:)[0-9a-fA-F:][0-9a-fA-F:.]*(%[0-9a-zA-Z_.-]+)?");
 
   private static final Log            LOG                              = ExoLogger.getLogger(SAMLMessageChecks.class);
 

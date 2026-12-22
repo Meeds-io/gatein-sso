@@ -440,7 +440,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    */
   private boolean handleSAMLRequest(Request request, HttpServletResponse response) throws IOException {
     String samlRequest = request.getParameter(GeneralConstants.SAML_REQUEST_KEY);
-    // The back-channel logout is handled only when it is enabled
+    // The back-channel logout is handled only when it is enabled and comes from a listed address
     if (SAMLMessageChecks.isBackChannelLogoutRefused(request)) {
       refuseSAMLMessage(response, SAMLMessageChecks.backChannelLogoutRefusalWarning());
       return false;

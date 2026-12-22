@@ -65,7 +65,7 @@ public class SAMLMessageChecksTest extends TestCase {
 
   public void testHostNameOfTheAllowedAddressesIsIgnoredAndReportedOnce() {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY,
-                       "localhost,idp.example.com,idp.example.com:443");
+                       "localhost,idp.example.com,idp.example.com:443,.:1,cafe:8080");
     receiveBackChannelLogoutFrom("127.0.0.1");
 
     assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
@@ -73,8 +73,21 @@ public class SAMLMessageChecksTest extends TestCase {
 
     assertEquals(List.of(ignoredEntryWarning("localhost"),
                          ignoredEntryWarning("idp.example.com"),
-                         ignoredEntryWarning("idp.example.com:443")),
+                         ignoredEntryWarning("idp.example.com:443"),
+                         ignoredEntryWarning(".:1"),
+                         ignoredEntryWarning("cafe:8080")),
                  log.warnings());
+  }
+
+  public void testAllowedEntryStartingWithADotIsNotReadAsAnAddress() {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, ".:2");
+    receiveBackChannelLogoutFrom("127.0.0.1");
+
+    assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+
+    assertEquals(List.of(ignoredEntryWarning(".:2")), log.warnings());
+    // A text that reaches the JDK parsing and is refused by it is logged at debug level
+    assertEquals(List.of(), log.debugs());
   }
 
   public void testAllowedAddressesAreTrimmedAndEmptyEntriesSkipped() {
