@@ -64,14 +64,17 @@ public class SAMLMessageChecksTest extends TestCase {
   }
 
   public void testHostNameOfTheAllowedAddressesIsIgnoredAndReportedOnce() {
-    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "localhost");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY,
+                       "localhost,idp.example.com,idp.example.com:443");
     receiveBackChannelLogoutFrom("127.0.0.1");
 
     assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
     assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
 
-    assertEquals(List.of("The entry 'localhost' of gatein.sso.saml.backchannel.logout.allowed.addresses is ignored: "
-        + "it is not an IP address."), log.warnings());
+    assertEquals(List.of(ignoredEntryWarning("localhost"),
+                         ignoredEntryWarning("idp.example.com"),
+                         ignoredEntryWarning("idp.example.com:443")),
+                 log.warnings());
   }
 
   public void testAllowedAddressesAreTrimmedAndEmptyEntriesSkipped() {
@@ -80,6 +83,15 @@ public class SAMLMessageChecksTest extends TestCase {
 
     assertFalse(SAMLMessageChecks.isBackChannelLogoutRefused(request));
     assertEquals(List.of(), log.warnings());
+  }
+
+  public void testBracketedIPv6AndIPv4EntriesAreRead() {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "[2001:db8::1],192.0.2.10");
+
+    receiveBackChannelLogoutFrom("2001:db8:0:0:0:0:0:1");
+    assertFalse(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+    receiveBackChannelLogoutFrom("192.0.2.10");
+    assertFalse(SAMLMessageChecks.isBackChannelLogoutRefused(request));
   }
 
   public void testRequestWithoutRemoteAddressIsRefused() {
@@ -371,6 +383,11 @@ public class SAMLMessageChecksTest extends TestCase {
 
   private static String query(String messageName, String message) {
     return SamlResponseFixture.queryParameter(messageName, message) + "&SigAlg=" + ALGORITHM + "&Signature=" + SIGNATURE;
+  }
+
+  private static String ignoredEntryWarning(String entry) {
+    return "The entry '" + entry + "' of gatein.sso.saml.backchannel.logout.allowed.addresses is ignored: "
+        + "it is not an IP address.";
   }
 
   private void receiveBackChannelLogoutFrom(String remoteAddress) {

@@ -20,6 +20,7 @@ package org.gatein.sso.saml.plugin;
 
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -77,7 +79,7 @@ public final class SAMLMessageChecks {
 
   /**
    * The warning logged when a SAML message is refused because it carries the
-   * back-channel logout parameter and the back-channel logout is not enabled
+   * back-channel logout parameter and the back-channel logout is not enabled.
    */
   public static final String  BACK_CHANNEL_LOGOUT_DISABLED_WARNING = "SAML message refused: back-channel logout is not enabled ("
                                                                      + BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY + ").";
@@ -85,38 +87,38 @@ public final class SAMLMessageChecks {
   /**
    * The warning logged when a SAML message carrying the back-channel logout
    * parameter comes from an address that is not listed, while the back-channel
-   * logout is enabled
+   * logout is enabled.
    */
   public static final String  BACK_CHANNEL_LOGOUT_ADDRESS_WARNING  = "SAML message refused: back-channel logout is not allowed from this address ("
                                                                      + BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY + ").";
 
   /**
    * The warning logged when a message received in the SAML response parameter
-   * carries the back-channel logout parameter
+   * carries the back-channel logout parameter.
    */
   public static final String  RESPONSE_PARAMETER_WARNING           = "SAML message refused: unexpected parameter for a SAML response.";
 
   /**
    * The warning logged when a message received in the SAML request parameter is
-   * not a logout request
+   * not a logout request.
    */
   public static final String  REQUEST_KIND_WARNING                 = "SAML message refused: unexpected kind for the SAML request parameter.";
 
   /**
    * The warning logged when a message received in the SAML response parameter
-   * is not a SAML response
+   * is not a SAML response.
    */
   public static final String  RESPONSE_KIND_WARNING                = "SAML message refused: unexpected kind for the SAML response parameter.";
 
   /**
    * The warning logged when a request carries a signature and a SAML message
-   * that is not carried only by its query string
+   * that is not carried only by its query string.
    */
   public static final String  SIGNED_REDIRECT_MESSAGE_WARNING      = "SAML message refused: a signed redirect message is processed only as its query string carries it.";
 
   /**
    * The names of the parameters that the verification of the signature of a
-   * redirect message reads in the query string
+   * redirect message reads in the query string.
    */
   private static final List<String> SIGNED_QUERY_NAMES               = List.of(GeneralConstants.SAML_REQUEST_KEY,
                                                                              GeneralConstants.SAML_RESPONSE_KEY,
@@ -124,10 +126,23 @@ public final class SAMLMessageChecks {
                                                                              GeneralConstants.SAML_SIG_ALG_REQUEST_KEY,
                                                                              GeneralConstants.RELAY_STATE);
 
+  /**
+   * An IPv4 address written as four decimal numbers.
+   */
+  private static final Pattern        IPV4_LITERAL                     =
+                                                   Pattern.compile("((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)");
+
+  /**
+   * The characters of an IPv6 address, with its optional zone. A host name,
+   * with or without a port, does not match.
+   */
+  private static final Pattern        IPV6_LITERAL                     =
+                                                   Pattern.compile("[0-9a-fA-F.]*:[0-9a-fA-F:.]*(%[0-9a-zA-Z_.-]+)?");
+
   private static final Log            LOG                              = ExoLogger.getLogger(SAMLMessageChecks.class);
 
   /**
-   * The entries of the list of allowed addresses already reported as ignored
+   * The entries of the list of allowed addresses already reported as ignored.
    */
   private static final Set<String>    REPORTED_ENTRIES                 = ConcurrentHashMap.newKeySet();
 
@@ -270,7 +285,7 @@ public final class SAMLMessageChecks {
   }
 
   /**
-   * Reads an IP address literal, without any name resolution
+   * Reads an IP address literal, without any name resolution.
    *
    * @param literal the text of the address
    * @return the address, or null when the text is not an IP address literal
@@ -279,9 +294,14 @@ public final class SAMLMessageChecks {
     if (literal == null) {
       return null;
     }
+    String address = literal.startsWith("[") && literal.endsWith("]") ? literal.substring(1, literal.length() - 1) : literal;
+    if (!IPV4_LITERAL.matcher(address).matches() && !IPV6_LITERAL.matcher(address).matches()) {
+      return null;
+    }
     try {
-      return InetAddress.ofLiteral(literal);
-    } catch (IllegalArgumentException e) {
+      // No name service is queried for an address literal
+      return InetAddress.getByName(address);
+    } catch (UnknownHostException e) {
       LOG.debug("Not an IP address literal.", e);
       return null;
     }
