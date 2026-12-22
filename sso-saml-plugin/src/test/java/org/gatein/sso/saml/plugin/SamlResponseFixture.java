@@ -173,6 +173,44 @@ public final class SamlResponseFixture {
   }
 
   /**
+   * Writes a service provider configuration that lists no handler, so that the
+   * handlers come from the handlers file of the web application, which
+   * {@link #handlersFile(String...)} builds.
+   *
+   * @param supportsSignatures true if the service provider supports signatures
+   * @return the path of the generated service provider configuration
+   * @throws IOException when the file cannot be written
+   */
+  public String configurationFileWithoutHandlers(boolean supportsSignatures) throws IOException {
+    Path file = configurationFile.resolveSibling("picketlink-sp-" + (++configurations) + ".xml");
+    Files.writeString(file, configuration(keyStoreFile, supportsSignatures, (String[]) null), StandardCharsets.UTF_8);
+    return file.toString();
+  }
+
+  /**
+   * @param handlers the class names of the handlers, in the order of the file
+   * @return the content of a handlers file of a web application
+   */
+  public static String handlersFile(String... handlers) {
+    return handlers(handlers);
+  }
+
+  /**
+   * @return a response of the SAML 1.1 protocol
+   */
+  public static String saml11Response() {
+    return "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:1.0:protocol\" "
+        + "ResponseID=\"_response1\" MajorVersion=\"1\" MinorVersion=\"1\" IssueInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:1.0:assertion\" AssertionID=\"_assertion1\" "
+        + "MajorVersion=\"1\" MinorVersion=\"1\" Issuer=\"idp\" IssueInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:AuthenticationStatement AuthenticationMethod=\"urn:oasis:names:tc:SAML:1.0:am:password\" "
+        + "AuthenticationInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:Subject><saml:NameIdentifier>" + USER + "</saml:NameIdentifier></saml:Subject>"
+        + "</saml:AuthenticationStatement>"
+        + "</saml:Assertion></samlp:Response>";
+  }
+
+  /**
    * @return a response of the identity provider that carries no signature
    */
   public String unsignedResponse() {
@@ -318,11 +356,15 @@ public final class SamlResponseFixture {
     return DocumentUtil.getDocumentAsString(document);
   }
 
-  private static String configuration(Path keyStoreFile, boolean supportsSignatures, String... handlers) {
+  private static String handlers(String... handlers) {
     StringBuilder handlerList = new StringBuilder();
     for (String handler : handlers) {
       handlerList.append("<Handler class=\"").append(handler).append("\"/>");
     }
+    return "<Handlers xmlns=\"urn:picketlink:identity-federation:handler:config:2.1\">" + handlerList + "</Handlers>";
+  }
+
+  private static String configuration(Path keyStoreFile, boolean supportsSignatures, String... handlers) {
     return "<PicketLink xmlns=\"urn:picketlink:identity-federation:config:2.1\">"
         + "<PicketLinkSP xmlns=\"urn:picketlink:identity-federation:config:1.0\" ServerEnvironment=\"tomcat\" "
         + "BindingType=\"POST\" SupportsSignatures=\"" + supportsSignatures + "\" LogOutPage=\"/\">"
@@ -335,9 +377,8 @@ public final class SamlResponseFixture {
         + "<Auth Key=\"SigningKeyAlias\" Value=\"" + SERVICE_ALIAS + "\"/>"
         + "<ValidatingAlias Key=\"localhost\" Value=\"" + IDENTITY_ALIAS + "\"/>"
         + "</KeyProvider></PicketLinkSP>"
-        + "<Handlers xmlns=\"urn:picketlink:identity-federation:handler:config:2.1\">"
-        + handlerList
-        + "</Handlers></PicketLink>";
+        + (handlers == null ? "" : handlers(handlers))
+        + "</PicketLink>";
   }
 
   private static String escape(String value) {

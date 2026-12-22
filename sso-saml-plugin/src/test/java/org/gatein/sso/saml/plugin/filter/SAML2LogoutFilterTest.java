@@ -32,6 +32,8 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -345,6 +347,56 @@ public class SAML2LogoutFilterTest extends TestCase {
     assertRefusedByTheChain();
   }
 
+  public void testUnsignedResponseIsRefusedBeforeTheOtherHandlersOfTheHandlersFile() throws Exception {
+    SAML2LogoutFilter filter = startFilter(fixture().configurationFileWithoutHandlers(true), handlersFileWithValidationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedResponse()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testUnsignedLogoutRequestIsRefusedBeforeTheOtherHandlersOfTheHandlersFile() throws Exception {
+    SAML2LogoutFilter filter = startFilter(fixture().configurationFileWithoutHandlers(true), handlersFileWithValidationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedByTheChain();
+  }
+
+  public void testSignedLogoutRequestReachesTheOtherHandlersOfTheHandlersFileWhenValidationIsListedLast() throws Exception {
+    SAML2LogoutFilter filter = startFilter(fixture().configurationFileWithoutHandlers(true), handlersFileWithValidationLast());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testSAML11ResponseByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(SamlResponseFixture.saml11Response()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSAML11ResponseByGetIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("GET");
+    when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.redirectBinding(SamlResponseFixture.saml11Response()));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
   public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
     SAML2LogoutFilter filter = startFilter(validationFirst());
     receivePortalLogoutRequest("POST");
@@ -479,6 +531,16 @@ public class SAML2LogoutFilterTest extends TestCase {
                                                       new String[] { "" }));
   }
 
+  /**
+   * The content of the handlers file of the web application, for a
+   * configuration that lists no handler
+   */
+  private String handlersFileWithValidationLast() {
+    return SamlResponseFixture.handlersFile(SamlResponseFixture.RECORDING_HANDLER,
+                                            SamlResponseFixture.AUTHENTICATION_HANDLER,
+                                            SamlResponseFixture.VALIDATION_HANDLER);
+  }
+
   private String validationFirst() throws Exception {
     return fixture().configurationFile(true, SamlResponseFixture.VALIDATION_HANDLER, SamlResponseFixture.RECORDING_HANDLER);
   }
@@ -488,9 +550,20 @@ public class SAML2LogoutFilterTest extends TestCase {
    * read from a generated file.
    */
   private SAML2LogoutFilter startFilter(String configurationFile) throws Exception {
+    return startFilter(configurationFile, null);
+  }
+
+  /**
+   * Starts the filter with the handlers file of the web application, which the
+   * filter reads when its configuration lists no handler.
+   */
+  private SAML2LogoutFilter startFilter(String configurationFile, String handlersFile) throws Exception {
     FilterConfig filterConfig = mock(FilterConfig.class);
     ServletContext servletContext = mock(ServletContext.class);
     when(filterConfig.getServletContext()).thenReturn(servletContext);
+    if (handlersFile != null) {
+      when(servletContext.getResourceAsStream(GeneralConstants.HANDLER_CONFIG_FILE_LOCATION)).thenAnswer(invocation -> new ByteArrayInputStream(handlersFile.getBytes(StandardCharsets.UTF_8)));
+    }
     when(servletContext.getServletContextName()).thenReturn("portal");
     when(servletContext.getContextPath()).thenReturn("/portal");
     SAML2LogoutFilter filter = spy(new SAML2LogoutFilter());

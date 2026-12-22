@@ -27,7 +27,9 @@ import org.gatein.sso.saml.plugin.SAMLHandlerChainOrder;
 import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.config.federation.PicketLinkType;
+import org.picketlink.config.federation.handler.Handlers;
 import org.picketlink.identity.federation.web.filters.SPFilter;
+import org.picketlink.identity.federation.web.util.ConfigurationUtil;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
@@ -129,13 +131,20 @@ public class SAML2LogoutFilter extends SPFilter implements SSOInterceptor {
   }
 
   /**
-   * Orders the handlers the configuration lists so that the signature
-   * validation handlers come first, whatever their position in it.
+   * Orders the handlers so that the signature validation handlers come first,
+   * whatever their position and whether they come from the configuration or,
+   * when it lists none, from the handlers file of the web application.
    * {@inheritDoc}
    */
   @Override
   protected void initializeHandlerChain(PicketLinkType picketLinkType) throws Exception {
-    picketLinkType.setHandlers(SAMLHandlerChainOrder.signatureValidationFirst(picketLinkType.getHandlers()));
+    Handlers handlers = picketLinkType.getHandlers();
+    if (handlers == null) {
+      // The source the parent class reads when the configuration lists no handler
+      handlers = ConfigurationUtil.getHandlers(config.getServletContext()
+                                                     .getResourceAsStream(GeneralConstants.HANDLER_CONFIG_FILE_LOCATION));
+    }
+    picketLinkType.setHandlers(SAMLHandlerChainOrder.signatureValidationFirst(handlers));
     super.initializeHandlerChain(picketLinkType);
   }
 
