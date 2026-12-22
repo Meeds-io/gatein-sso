@@ -637,6 +637,20 @@ public class SAML2LogoutFilterTest extends TestCase {
     SAML2LogoutFilter filter = startFilter(validationFirst());
     receivePortalLogoutRequest("POST");
     when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedLogoutRequest()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testSignedLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.1, 192.0.2.10");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receivePortalLogoutRequest("POST");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
 
@@ -679,8 +693,10 @@ public class SAML2LogoutFilterTest extends TestCase {
 
   public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
     SAML2LogoutFilter filter = startFilter(validationFirst());
     receivePortalLogoutRequest("POST");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     when(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedResponse()));
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
 
@@ -692,7 +708,7 @@ public class SAML2LogoutFilterTest extends TestCase {
   private void receiveBackChannelLogoutRequest(String remoteAddress) throws Exception {
     receivePortalLogoutRequest("POST");
     when(request.getRemoteAddr()).thenReturn(remoteAddress);
-    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().unsignedLogoutRequest()));
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
   }
 

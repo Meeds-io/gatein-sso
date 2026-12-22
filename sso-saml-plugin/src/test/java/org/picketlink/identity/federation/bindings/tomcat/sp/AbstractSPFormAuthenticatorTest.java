@@ -364,6 +364,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
     authenticator.matches = false;
     when(request.getMethod()).thenReturn("POST");

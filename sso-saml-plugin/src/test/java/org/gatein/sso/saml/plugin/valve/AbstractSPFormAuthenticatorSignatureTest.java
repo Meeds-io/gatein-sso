@@ -32,6 +32,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Principal;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -43,11 +44,16 @@ import org.apache.catalina.Session;
 import org.apache.catalina.authenticator.Constants;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
+import org.apache.log4j.AppenderSkeleton;
+import org.apache.log4j.Level;
+import org.apache.log4j.Logger;
+import org.apache.log4j.spi.LoggingEvent;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
 import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.gatein.sso.saml.plugin.SamlResponseFixture;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.picketlink.common.PicketLinkLogger;
 import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.identity.federation.web.core.SessionManager;
 import org.picketlink.identity.federation.web.handlers.saml2.SAML2LogOutHandler;
@@ -98,6 +104,8 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   private ChainAuthenticator           authenticator;
 
+  private final WarningAppender        warnings          = new WarningAppender();
+
   @Override
   protected void setUp() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
@@ -105,6 +113,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     directory = Files.createTempDirectory(Path.of("target"), "saml-signature-");
     fixture = SamlResponseFixture.create(directory);
     SamlResponseFixture.RecordingHandler.clear();
+    Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).addAppender(warnings);
 
     ServletContext servletContext = mock(ServletContext.class);
     when(servletContext.getContextPath()).thenReturn("/portal");
@@ -147,6 +156,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   @Override
   protected void tearDown() throws Exception {
+    Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).removeAppender(warnings);
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     if (portalContainer != null) {
@@ -216,18 +226,11 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
   }
 
   public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
-    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
-    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
-    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
-    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
-    when(request.getMethod()).thenReturn("POST");
-    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
-    String logoutRequest = fixture.signedLogoutRequest();
-    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(logoutRequest));
+    assertBackChannelLogoutRequestReachesTheChain(fixture.unsignedLogoutRequest());
+  }
 
-    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
-    verify(response, never()).sendError(anyInt());
-    assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
+  public void testSignedLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
+    assertBackChannelLogoutRequestReachesTheChain(fixture.signedLogoutRequest());
   }
 
   public void testLogoutRequestWithLogoutParameterIsRefusedByDefault() throws Exception {
@@ -247,6 +250,8 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   public void testResponseWithLogoutParameterIsRefusedWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     receiveResponseByPost(fixture.signedResponse());
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
 
@@ -398,7 +403,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
                                                                  SamlResponseFixture.postBinding(xml)));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithTheOtherMessageParameterIsRefused() throws Exception {
@@ -413,7 +418,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                                 + SamlResponseFixture.queryParameter(GeneralConstants.SAML_RESPONSE_KEY, otherMessage),
                           parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithADuplicatedMessageParameterIsRefused() throws Exception {
@@ -428,7 +433,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                                 + SamlResponseFixture.queryParameter(GeneralConstants.SAML_REQUEST_KEY, other),
                           parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithADuplicatedSignatureIsRefused() throws Exception {
@@ -442,7 +447,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                                 + SamlResponseFixture.queryParameter(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, "other"),
                           parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
@@ -453,7 +458,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
                                                                  SamlResponseFixture.redirectBinding(fixture.signedLogoutRequest())));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithALookAlikeParameterNameIsRefused() throws Exception {
@@ -464,7 +469,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
                                                                  SamlResponseFixture.redirectBinding(fixture.signedLogoutRequest())));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithAnEncodedParameterNameIsRefused() throws Exception {
@@ -475,7 +480,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
                                                                  SamlResponseFixture.redirectBinding(xml)));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectResponseByGetReachesTheOtherHandlers() throws Exception {
@@ -499,7 +504,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
                                                                  SamlResponseFixture.postBinding(xml)));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectResponseWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
@@ -510,7 +515,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                           SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
                                                                  SamlResponseFixture.redirectBinding(fixture.unsignedResponse())));
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithARelayStateReachesTheOtherHandlers() throws Exception {
@@ -536,7 +541,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     parameters.put(GeneralConstants.RELAY_STATE, new String[] { "/portal/other" });
     receiveSignedRedirect("GET", fixture.signedRedirectQuery(xml, relayState), parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithADuplicatedRelayStateIsRefused() throws Exception {
@@ -551,7 +556,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                                 + SamlResponseFixture.queryParameter(GeneralConstants.RELAY_STATE, "/portal/other"),
                           parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   public void testSignedRedirectRequestWithARelayStateOutsideTheQueryIsRefused() throws Exception {
@@ -562,7 +567,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     parameters.put(GeneralConstants.RELAY_STATE, new String[] { "/portal/other" });
     receiveSignedRedirect("GET", fixture.signedRedirectQuery(xml), parameters);
 
-    assertRefusedWithForbiddenStatus();
+    assertSignedRedirectRefused();
   }
 
   /**
@@ -572,6 +577,25 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
   private void receiveSignedRedirect(String method, String queryString, Map<String, String[]> parameters) {
     when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
     SamlResponseFixture.receive(request, method, queryString, parameters);
+    warnings.messages.clear();
+  }
+
+  /**
+   * A logout request marked as back-channel, received from a listed address
+   * while the back-channel logout is enabled, is handed to the handlers
+   */
+  private void assertBackChannelLogoutRequestReachesTheChain(String logoutRequest) throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(logoutRequest));
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    verify(response, never()).sendError(anyInt());
+    assertEquals(List.of("LogoutRequestType"), SamlResponseFixture.RecordingHandler.handled());
   }
 
   private void startWithAuthenticationBeforeValidation() throws Exception {
@@ -680,6 +704,15 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
     assertNull(sessionAttributes.get(GeneralConstants.PRINCIPAL_ID));
   }
 
+  /**
+   * The authenticator refuses the signed redirect message with a forbidden
+   * status, and logs the warning of that refusal only
+   */
+  private void assertSignedRedirectRefused() throws Exception {
+    assertRefusedWithForbiddenStatus();
+    assertEquals(List.of(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING), warnings.messages);
+  }
+
   private void assertNotSignedIn() {
     assertTrue(SamlResponseFixture.RecordingHandler.handled().isEmpty());
     verify(request, never()).setUserPrincipal(any());
@@ -722,6 +755,31 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
                             boolean alwaysUseSession,
                             boolean cache) {
       registered = true;
+    }
+  }
+
+  /**
+   * Collects the warning messages logged by the SAML library.
+   */
+  private static class WarningAppender extends AppenderSkeleton {
+
+    private final List<String> messages = new ArrayList<>();
+
+    @Override
+    protected void append(LoggingEvent event) {
+      if (Level.WARN.equals(event.getLevel())) {
+        messages.add(event.getRenderedMessage());
+      }
+    }
+
+    @Override
+    public boolean requiresLayout() {
+      return false;
+    }
+
+    @Override
+    public void close() {
+      // Nothing to release
     }
   }
 }
