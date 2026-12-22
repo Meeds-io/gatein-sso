@@ -18,6 +18,8 @@
  */
 package org.gatein.sso.saml.plugin;
 
+import static org.mockito.Mockito.when;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -40,8 +42,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -49,6 +53,7 @@ import java.util.zip.DeflaterOutputStream;
 import javax.xml.crypto.dsig.DigestMethod;
 import javax.xml.crypto.dsig.SignatureMethod;
 
+import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.common.util.DocumentUtil;
 import org.picketlink.identity.federation.api.saml.v2.sig.SAML2Signature;
 import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2HandlerRequest;
@@ -56,6 +61,8 @@ import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2HandlerRe
 import org.picketlink.identity.federation.web.handlers.saml2.BaseSAML2Handler;
 import org.picketlink.identity.federation.web.util.RedirectBindingSignatureUtil;
 import org.w3c.dom.Document;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The key material, the service provider configuration and the SAML messages
@@ -297,6 +304,22 @@ public final class SamlResponseFixture {
 
   /**
    * @param xml a SAML request
+   * @param relayState the relay state, signed with the request
+   * @return the query string of a request of the redirect binding, with the
+   *         relay state and the signature in the query string, made with the key
+   *         that the service provider trusts
+   * @throws Exception when the query string cannot be signed
+   */
+  public String signedRedirectQuery(String xml, String relayState) throws Exception {
+    String urlEncodedRequest = URLEncoder.encode(redirectBinding(xml), StandardCharsets.UTF_8);
+    String urlEncodedRelayState = URLEncoder.encode(relayState, StandardCharsets.UTF_8);
+    return RedirectBindingSignatureUtil.getSAMLRequestURLWithSignature(urlEncodedRequest,
+                                                                       urlEncodedRelayState,
+                                                                       identityKeys.getPrivate());
+  }
+
+  /**
+   * @param xml a SAML request
    * @return the query string of a request of the redirect binding, with the
    *         signature in the query string, made with a key that the service
    *         provider does not trust
@@ -304,6 +327,63 @@ public final class SamlResponseFixture {
    */
   public String redirectQuerySignedWithUntrustedKey(String xml) throws Exception {
     return redirectQuery(xml, untrustedKeys);
+  }
+
+  /**
+   * @param xml a SAML response
+   * @return the query string of a response of the redirect binding, with the
+   *         signature in the query string, made with the key that the service
+   *         provider trusts
+   * @throws Exception when the query string cannot be signed
+   */
+  public String signedRedirectResponseQuery(String xml) throws Exception {
+    String urlEncodedResponse = URLEncoder.encode(redirectBinding(xml), StandardCharsets.UTF_8);
+    return RedirectBindingSignatureUtil.getSAMLResponseURLWithSignature(urlEncodedResponse, null, identityKeys.getPrivate());
+  }
+
+  /**
+   * @param name the name of a parameter
+   * @param value the value of the parameter
+   * @return the parameter as a query string carries it, its value encoded
+   */
+  public static String queryParameter(String name, String value) {
+    return name + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  /**
+   * @param messageName the name of the parameter that carries the message
+   * @param message the value of the parameter
+   * @return the parameters that a container reports for a message of the
+   *         redirect binding that carries its signature: the message, the
+   *         signature algorithm and the signature, whose values are not read
+   */
+  public static Map<String, String[]> redirectParameters(String messageName, String message) {
+    Map<String, String[]> parameters = new HashMap<>();
+    parameters.put(messageName, new String[] { message });
+    parameters.put(GeneralConstants.SAML_SIG_ALG_REQUEST_KEY, new String[] { "" });
+    parameters.put(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, new String[] { "" });
+    return parameters;
+  }
+
+  /**
+   * Makes a request report its method, its query string and its parameters, the
+   * ones of the query string and of the body together, the way a container
+   * does.
+   *
+   * @param request a mock of a request
+   * @param method the HTTP method
+   * @param queryString the raw query string
+   * @param parameters the values of the parameters by name
+   */
+  public static void receive(HttpServletRequest request, String method, String queryString, Map<String, String[]> parameters) {
+    when(request.getMethod()).thenReturn(method);
+    when(request.getQueryString()).thenReturn(queryString);
+    when(request.getParameterMap()).thenReturn(parameters);
+    for (Map.Entry<String, String[]> parameter : parameters.entrySet()) {
+      String[] values = parameter.getValue();
+      when(request.getParameterValues(parameter.getKey())).thenReturn(values);
+      when(request.getParameter(parameter.getKey())).thenReturn(values.length == 0 ? null : values[0]);
+    }
   }
 
   private static String redirectQuery(String xml, KeyPair keys) throws Exception {

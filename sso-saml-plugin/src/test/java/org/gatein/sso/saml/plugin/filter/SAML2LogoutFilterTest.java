@@ -397,6 +397,147 @@ public class SAML2LogoutFilterTest extends TestCase {
     assertRefusedWithForbiddenStatus();
   }
 
+  public void testSignedRedirectRequestSentByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignedRedirect("POST",
+                          fixture().signedRedirectQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                 SamlResponseFixture.postBinding(xml)));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithTheOtherMessageParameterIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    String message = SamlResponseFixture.redirectBinding(xml);
+    String otherMessage = SamlResponseFixture.redirectBinding(fixture().signedLogoutResponse());
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY, message);
+    parameters.put(GeneralConstants.SAML_RESPONSE_KEY, new String[] { otherMessage });
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml) + "&"
+                                + SamlResponseFixture.queryParameter(GeneralConstants.SAML_RESPONSE_KEY, otherMessage),
+                          parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithADuplicatedMessageParameterIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    String message = SamlResponseFixture.redirectBinding(xml);
+    String other = SamlResponseFixture.redirectBinding(fixture().signedLogoutRequest());
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY, message);
+    parameters.put(GeneralConstants.SAML_REQUEST_KEY, new String[] { message, other });
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml) + "&"
+                                + SamlResponseFixture.queryParameter(GeneralConstants.SAML_REQUEST_KEY, other),
+                          parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithADuplicatedSignatureIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                              SamlResponseFixture.redirectBinding(xml));
+    parameters.put(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, new String[] { "", "" });
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml) + "&"
+                                + SamlResponseFixture.queryParameter(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, "other"),
+                          parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                 SamlResponseFixture.redirectBinding(fixture().signedLogoutRequest())));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithALookAlikeParameterNameIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignedRedirect("GET",
+                          "X" + fixture().signedRedirectQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                 SamlResponseFixture.redirectBinding(fixture().signedLogoutRequest())));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithAnEncodedParameterNameIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml).replace("SAMLRequest=", "SAML%52equest="),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                 SamlResponseFixture.redirectBinding(xml)));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectResponseByGetReachesTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().signedLogoutResponse();
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectResponseQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
+                                                                 SamlResponseFixture.redirectBinding(xml)));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("StatusResponseType");
+  }
+
+  public void testSignedRedirectResponseSentByPostIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().signedLogoutResponse();
+    receiveSignedRedirect("POST",
+                          fixture().signedRedirectResponseQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
+                                                                 SamlResponseFixture.postBinding(xml)));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectResponseWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().signedLogoutResponse();
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectResponseQuery(xml),
+                          SamlResponseFixture.redirectParameters(GeneralConstants.SAML_RESPONSE_KEY,
+                                                                 SamlResponseFixture.redirectBinding(fixture().unsignedResponse())));
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
   public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
     SAML2LogoutFilter filter = startFilter(validationFirst());
     receivePortalLogoutRequest("POST");
@@ -539,6 +680,73 @@ public class SAML2LogoutFilterTest extends TestCase {
     return SamlResponseFixture.handlersFile(SamlResponseFixture.RECORDING_HANDLER,
                                             SamlResponseFixture.AUTHENTICATION_HANDLER,
                                             SamlResponseFixture.VALIDATION_HANDLER);
+  }
+
+  public void testSignedRedirectRequestWithARelayStateReachesTheOtherHandlers() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    String relayState = "/portal/home";
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                              SamlResponseFixture.redirectBinding(xml));
+    parameters.put(GeneralConstants.RELAY_STATE, new String[] { relayState });
+    receiveSignedRedirect("GET", fixture().signedRedirectQuery(xml, relayState), parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testSignedRedirectRequestWhoseRelayStateDiffersFromTheQueryIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    String relayState = "/portal/home";
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                              SamlResponseFixture.redirectBinding(xml));
+    parameters.put(GeneralConstants.RELAY_STATE, new String[] { "/portal/other" });
+    receiveSignedRedirect("GET", fixture().signedRedirectQuery(xml, relayState), parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithADuplicatedRelayStateIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    String relayState = "/portal/home";
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                              SamlResponseFixture.redirectBinding(xml));
+    parameters.put(GeneralConstants.RELAY_STATE, new String[] { relayState, "/portal/other" });
+    receiveSignedRedirect("GET",
+                          fixture().signedRedirectQuery(xml, relayState) + "&"
+                                + SamlResponseFixture.queryParameter(GeneralConstants.RELAY_STATE, "/portal/other"),
+                          parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  public void testSignedRedirectRequestWithARelayStateOutsideTheQueryIsRefused() throws Exception {
+    SAML2LogoutFilter filter = startFilter(validationLast());
+    String xml = fixture().unsignedLogoutRequest();
+    Map<String, String[]> parameters = SamlResponseFixture.redirectParameters(GeneralConstants.SAML_REQUEST_KEY,
+                                                                              SamlResponseFixture.redirectBinding(xml));
+    parameters.put(GeneralConstants.RELAY_STATE, new String[] { "/portal/other" });
+    receiveSignedRedirect("GET", fixture().signedRedirectQuery(xml), parameters);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus();
+  }
+
+  /**
+   * A message of the redirect binding that carries a signature parameter: the
+   * request reports the method, the query string and the parameters as given
+   */
+  private void receiveSignedRedirect(String method, String queryString, Map<String, String[]> parameters) {
+    receivePortalLogoutRequest(method);
+    SamlResponseFixture.receive(request, method, queryString, parameters);
   }
 
   private String validationFirst() throws Exception {

@@ -445,6 +445,11 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
       refuseSAMLMessage(response, SAMLMessageChecks.BACK_CHANNEL_LOGOUT_DISABLED_WARNING);
       return false;
     }
+    // A signed redirect message is processed only as its query string carries it
+    if (SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
+      return false;
+    }
     // The check and the processing of the request decode it with this binding
     boolean postBinding = "POST".equals(request.getMethod());
     // Only a logout request is handled here: any other message is refused
@@ -517,6 +522,11 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
 
     if (SAMLMessageChecks.carriesBackChannelLogoutParameter(request)) {
       refuseSAMLMessage(response, SAMLMessageChecks.RESPONSE_PARAMETER_WARNING);
+      return AuthenticationResult.FAILED;
+    }
+    // A signed redirect message is processed only as its query string carries it
+    if (SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
       return AuthenticationResult.FAILED;
     }
 

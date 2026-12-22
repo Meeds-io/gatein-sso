@@ -19,9 +19,16 @@
 package org.gatein.sso.saml.plugin;
 
 import java.io.InputStream;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
+import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.identity.federation.api.saml.v2.request.SAML2Request;
 import org.picketlink.identity.federation.api.saml.v2.response.SAML2Response;
 import org.picketlink.identity.federation.saml.v2.protocol.LogoutRequestType;
@@ -31,6 +38,7 @@ import org.picketlink.identity.federation.web.util.PostBindingUtil;
 import org.picketlink.identity.federation.web.util.RedirectBindingUtil;
 
 import jakarta.servlet.ServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The checks that the service provider applies to a SAML message before the
@@ -69,6 +77,22 @@ public final class SAMLMessageChecks {
    */
   public static final String  RESPONSE_KIND_WARNING                = "SAML message refused: unexpected kind for the SAML response parameter.";
 
+  /**
+   * The warning logged when a request carries a signature and a SAML message
+   * that is not carried only by its query string
+   */
+  public static final String  SIGNED_REDIRECT_MESSAGE_WARNING      = "SAML message refused: a signed redirect message is processed only as its query string carries it.";
+
+  /**
+   * The names of the parameters that the verification of the signature of a
+   * redirect message reads in the query string
+   */
+  private static final List<String> SIGNED_QUERY_NAMES               = List.of(GeneralConstants.SAML_REQUEST_KEY,
+                                                                             GeneralConstants.SAML_RESPONSE_KEY,
+                                                                             GeneralConstants.SAML_SIGNATURE_REQUEST_KEY,
+                                                                             GeneralConstants.SAML_SIG_ALG_REQUEST_KEY,
+                                                                             GeneralConstants.RELAY_STATE);
+
   private static final Log            LOG                              = ExoLogger.getLogger(SAMLMessageChecks.class);
 
   private SAMLMessageChecks() {
@@ -99,6 +123,128 @@ public final class SAMLMessageChecks {
    */
   public static boolean isBackChannelLogoutRefused(ServletRequest request) {
     return carriesBackChannelLogoutParameter(request) && !isBackChannelLogoutEnabled();
+  }
+
+  /**
+   * Tells whether a request that carries a signature parameter must be refused.
+   * The signature of a message of the redirect binding covers its query
+   * string, so a message is processed only as the query string carries it. A
+   * request that carries a signature parameter is accepted when all of these
+   * hold:
+   * <ul>
+   * <li>its method is GET</li>
+   * <li>its query string carries exactly one of the SAML request and SAML
+   * response parameters, and the signature parameter once, and at most once the
+   * signature algorithm parameter and the relay state parameter, each of them
+   * under its exact name</li>
+   * <li>the request has no parameter of the other kind of message, whether it
+   * comes from the query string or from the body</li>
+   * <li>the value that the servlet reports for the message parameter is the
+   * single value that the query string carries, once decoded, and the same
+   * holds for the relay state parameter, which the servlet reports only when
+   * the query string carries it</li>
+   * </ul>
+   * A request without a signature parameter is not concerned.
+   *
+   * @param request the request that carries a SAML message
+   * @return true if the request carries a signature parameter and does not meet
+   *         these conditions
+   */
+  public static boolean isSignedRedirectMessageRefused(HttpServletRequest request) {
+    Map<String, String[]> parameters = request.getParameterMap();
+    return parameters != null
+           && parameters.containsKey(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY)
+           && !isCarriedOnlyByTheQueryString(request, parameters);
+  }
+
+  private static boolean isCarriedOnlyByTheQueryString(HttpServletRequest request, Map<String, String[]> parameters) {
+    String queryString = request.getQueryString();
+    if (!"GET".equals(request.getMethod()) || queryString == null) {
+      return false;
+    }
+    Map<String, List<String>> carried = carriedByTheQueryString(queryString);
+    if (carried == null) {
+      return false;
+    }
+    List<String> requests = carried.get(GeneralConstants.SAML_REQUEST_KEY);
+    List<String> responses = carried.get(GeneralConstants.SAML_RESPONSE_KEY);
+    if (requests.size() + responses.size() != 1
+        || carried.get(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY).size() != 1
+        || carried.get(GeneralConstants.SAML_SIG_ALG_REQUEST_KEY).size() > 1
+        || carried.get(GeneralConstants.RELAY_STATE).size() > 1) {
+      return false;
+    }
+    boolean isRequest = !requests.isEmpty();
+    String name = isRequest ? GeneralConstants.SAML_REQUEST_KEY : GeneralConstants.SAML_RESPONSE_KEY;
+    String otherName = isRequest ? GeneralConstants.SAML_RESPONSE_KEY : GeneralConstants.SAML_REQUEST_KEY;
+    return !parameters.containsKey(otherName)
+           && isSingleValue(parameters.get(name), carried.get(name).get(0))
+           && isRelayStateCarried(parameters, carried.get(GeneralConstants.RELAY_STATE));
+  }
+
+  /**
+   * @param parameters the parameters that the servlet reports
+   * @param carried the values of the relay state parameter in the query string,
+   *          at most one
+   * @return true if the servlet reports the relay state only when the query
+   *         string carries it, with the same single value
+   */
+  private static boolean isRelayStateCarried(Map<String, String[]> parameters, List<String> carried) {
+    if (carried.isEmpty()) {
+      return !parameters.containsKey(GeneralConstants.RELAY_STATE);
+    }
+    return isSingleValue(parameters.get(GeneralConstants.RELAY_STATE), carried.get(0));
+  }
+
+  private static boolean isSingleValue(String[] values, String expected) {
+    return values != null && values.length == 1 && values[0].equals(expected);
+  }
+
+  /**
+   * Reads, for each of the names that the verification of the signature reads,
+   * the decoded values that the query string carries under that exact name.
+   *
+   * @param queryString the raw query string
+   * @return the values by name, or null when a name of the query string cannot
+   *         be told from the names that the verification reads: it is decoded
+   *         to one of them without being it, it is found inside another name or
+   *         a value, it is one of them and carries no value, or it cannot be
+   *         decoded
+   */
+  private static Map<String, List<String>> carriedByTheQueryString(String queryString) {
+    Map<String, List<String>> carried = new HashMap<>();
+    try {
+      for (String name : SIGNED_QUERY_NAMES) {
+        List<String> values = new ArrayList<>();
+        int decodedNames = 0;
+        for (String segment : queryString.split("&", -1)) {
+          int separator = segment.indexOf('=');
+          String rawName = separator < 0 ? segment : segment.substring(0, separator);
+          if (URLDecoder.decode(rawName, StandardCharsets.UTF_8).equals(name)) {
+            decodedNames++;
+          }
+          if (separator >= 0 && rawName.equals(name)) {
+            values.add(URLDecoder.decode(segment.substring(separator + 1), StandardCharsets.UTF_8));
+          }
+        }
+        if (decodedNames != values.size() || occurrences(queryString, name + "=") != values.size()) {
+          return null;
+        }
+        carried.put(name, values);
+      }
+    } catch (IllegalArgumentException e) {
+      LOG.debug("The query string of the SAML message cannot be decoded.", e);
+      return null;
+    }
+    return carried;
+  }
+
+  private static int occurrences(String text, String token) {
+    int count = 0;
+    for (int index = text.indexOf(token); index >= 0; index = text.indexOf(token, index + 1)) {
+      count++;
+    }
+    return count;
   }
 
   /**
