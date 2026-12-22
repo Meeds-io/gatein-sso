@@ -19,12 +19,15 @@
 package org.gatein.sso.saml.plugin;
 
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -49,8 +52,28 @@ public final class SAMLMessageChecks {
   /**
    * The system property that enables the back-channel logout of the service
    * provider. It is off unless the property is {@code true}.
+   * <p>
+   * Set to {@code true}, a logout request marked as back-channel is processed
+   * without its signature checked, because identity providers such as
+   * PicketLink send it unsigned. It is therefore accepted only from the
+   * addresses listed in the
+   * {@link #BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY} property.
    */
   public static final String  BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY = "gatein.sso.saml.backchannel.logout.enabled";
+
+  /**
+   * The system property that lists, separated by commas, the IP addresses from
+   * which a back-channel logout is accepted while
+   * {@link #BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY} is {@code true}. A logout
+   * request accepted this way is processed without its signature checked. An
+   * empty or missing list accepts no back-channel message. Each entry is an IP
+   * address literal: a host name is never resolved and a range is not
+   * supported. The address compared is the remote address of the request:
+   * behind a reverse proxy it is the address of the proxy, unless the container
+   * restores the address of the client (Tomcat {@code RemoteIpValve}).
+   */
+  public static final String  BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY =
+                                                                             "gatein.sso.saml.backchannel.logout.allowed.addresses";
 
   /**
    * The warning logged when a SAML message is refused because it carries the
@@ -58,6 +81,14 @@ public final class SAMLMessageChecks {
    */
   public static final String  BACK_CHANNEL_LOGOUT_DISABLED_WARNING = "SAML message refused: back-channel logout is not enabled ("
                                                                      + BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY + ").";
+
+  /**
+   * The warning logged when a SAML message carrying the back-channel logout
+   * parameter comes from an address that is not listed, while the back-channel
+   * logout is enabled
+   */
+  public static final String  BACK_CHANNEL_LOGOUT_ADDRESS_WARNING  = "SAML message refused: back-channel logout is not allowed from this address ("
+                                                                     + BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY + ").";
 
   /**
    * The warning logged when a message received in the SAML response parameter
@@ -95,6 +126,11 @@ public final class SAMLMessageChecks {
 
   private static final Log            LOG                              = ExoLogger.getLogger(SAMLMessageChecks.class);
 
+  /**
+   * The entries of the list of allowed addresses already reported as ignored
+   */
+  private static final Set<String>    REPORTED_ENTRIES                 = ConcurrentHashMap.newKeySet();
+
   private SAMLMessageChecks() {
     // Utility class
   }
@@ -119,10 +155,21 @@ public final class SAMLMessageChecks {
   /**
    * @param request the request that carries a SAML message
    * @return true if the request carries the back-channel logout parameter while
-   *         the back-channel logout is not enabled
+   *         the back-channel logout is not enabled, or from an address that the
+   *         {@link #BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY} property
+   *         does not list
    */
   public static boolean isBackChannelLogoutRefused(ServletRequest request) {
-    return carriesBackChannelLogoutParameter(request) && !isBackChannelLogoutEnabled();
+    return carriesBackChannelLogoutParameter(request)
+           && !(isBackChannelLogoutEnabled() && isFromAllowedAddress(request));
+  }
+
+  /**
+   * @return the warning to log when {@link #isBackChannelLogoutRefused} refuses
+   *         a message
+   */
+  public static String backChannelLogoutRefusalWarning() {
+    return isBackChannelLogoutEnabled() ? BACK_CHANNEL_LOGOUT_ADDRESS_WARNING : BACK_CHANNEL_LOGOUT_DISABLED_WARNING;
   }
 
   /**
@@ -196,6 +243,47 @@ public final class SAMLMessageChecks {
     } catch (Exception e) {
       LOG.debug("The SAML message cannot be read.", e);
       return false;
+    }
+  }
+
+  private static boolean isFromAllowedAddress(ServletRequest request) {
+    InetAddress remoteAddress = toAddress(request.getRemoteAddr());
+    String allowedAddresses = System.getProperty(BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "");
+    boolean allowed = false;
+    for (String entry : allowedAddresses.split(",")) {
+      String value = entry.trim();
+      if (value.isEmpty()) {
+        continue;
+      }
+      InetAddress address = toAddress(value);
+      if (address == null) {
+        if (REPORTED_ENTRIES.add(value)) {
+          LOG.warn("The entry '{}' of {} is ignored: it is not an IP address.",
+                   value,
+                   BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
+        }
+      } else if (address.equals(remoteAddress)) {
+        allowed = true;
+      }
+    }
+    return allowed;
+  }
+
+  /**
+   * Reads an IP address literal, without any name resolution
+   *
+   * @param literal the text of the address
+   * @return the address, or null when the text is not an IP address literal
+   */
+  private static InetAddress toAddress(String literal) {
+    if (literal == null) {
+      return null;
+    }
+    try {
+      return InetAddress.ofLiteral(literal);
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Not an IP address literal.", e);
+      return null;
     }
   }
 

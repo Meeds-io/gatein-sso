@@ -19,11 +19,14 @@
 package org.gatein.sso.saml.plugin;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.picketlink.common.constants.GeneralConstants;
+import org.picketlink.identity.federation.web.handlers.saml2.SAML2LogOutHandler;
 
 import jakarta.servlet.http.HttpServletRequest;
 import junit.framework.TestCase;
@@ -43,6 +46,48 @@ public class SAMLMessageChecksTest extends TestCase {
   private static final String ALGORITHM = "http%3A%2F%2Fwww.w3.org%2F2001%2F04%2Fxmldsig-more%23rsa-sha256";
 
   private HttpServletRequest  request   = mock(HttpServletRequest.class);
+
+  private final LogCapture    log       = new LogCapture(SAMLMessageChecks.class);
+
+  @Override
+  protected void setUp() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
+    log.start();
+  }
+
+  @Override
+  protected void tearDown() throws Exception {
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
+    log.stop();
+  }
+
+  public void testHostNameOfTheAllowedAddressesIsIgnoredAndReportedOnce() {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "localhost");
+    receiveBackChannelLogoutFrom("127.0.0.1");
+
+    assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+    assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+
+    assertEquals(List.of("The entry 'localhost' of gatein.sso.saml.backchannel.logout.allowed.addresses is ignored: "
+        + "it is not an IP address."), log.warnings());
+  }
+
+  public void testAllowedAddressesAreTrimmedAndEmptyEntriesSkipped() {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, " ,192.0.2.1 , 192.0.2.10 ,");
+    receiveBackChannelLogoutFrom("192.0.2.10");
+
+    assertFalse(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+    assertEquals(List.of(), log.warnings());
+  }
+
+  public void testRequestWithoutRemoteAddressIsRefused() {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
+    receiveBackChannelLogoutFrom(null);
+
+    assertTrue(SAMLMessageChecks.isBackChannelLogoutRefused(request));
+  }
 
   public void testRequestWithoutSignatureIsNotRefused() {
     Map<String, String[]> parameters = new HashMap<>();
@@ -318,4 +363,10 @@ public class SAMLMessageChecksTest extends TestCase {
   private static String query(String messageName, String message) {
     return SamlResponseFixture.queryParameter(messageName, message) + "&SigAlg=" + ALGORITHM + "&Signature=" + SIGNATURE;
   }
+
+  private void receiveBackChannelLogoutFrom(String remoteAddress) {
+    when(request.getParameter(SAML2LogOutHandler.BACK_CHANNEL_LOGOUT)).thenReturn("true");
+    when(request.getRemoteAddr()).thenReturn(remoteAddress);
+  }
+
 }

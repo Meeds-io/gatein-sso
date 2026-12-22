@@ -101,6 +101,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
   @Override
   protected void setUp() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     directory = Files.createTempDirectory(Path.of("target"), "saml-signature-");
     fixture = SamlResponseFixture.create(directory);
     SamlResponseFixture.RecordingHandler.clear();
@@ -147,6 +148,7 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
   @Override
   protected void tearDown() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     if (portalContainer != null) {
       portalContainer.close();
     }
@@ -215,6 +217,8 @@ public class AbstractSPFormAuthenticatorSignatureTest extends TestCase {
 
   public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.10");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
     when(request.getMethod()).thenReturn("POST");
     when(request.getUserPrincipal()).thenReturn(mock(Principal.class));

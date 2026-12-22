@@ -85,6 +85,7 @@ public class SAML2LogoutFilterTest extends TestCase {
   @Override
   protected void setUp() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     SamlResponseFixture.RecordingHandler.clear();
     filterLog.start();
   }
@@ -93,6 +94,7 @@ public class SAML2LogoutFilterTest extends TestCase {
   protected void tearDown() throws Exception {
     filterLog.stop();
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     if (directory != null) {
       try (Stream<Path> files = Files.walk(directory)) {
         files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
@@ -618,10 +620,44 @@ public class SAML2LogoutFilterTest extends TestCase {
 
   public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.1, 192.0.2.10");
     SAML2LogoutFilter filter = startFilter(validationFirst());
     receivePortalLogoutRequest("POST");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
     when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertHandled("LogoutRequestType");
+  }
+
+  public void testBackChannelLogoutWithoutAllowedAddressIsRefused() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receiveBackChannelLogoutRequest("192.0.2.10");
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ADDRESS_WARNING);
+  }
+
+  public void testBackChannelLogoutFromAnAddressNotListedIsRefused() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.1,2001:db8::1");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receiveBackChannelLogoutRequest("192.0.2.10");
+
+    filter.doFilter(request, response, mock(FilterChain.class));
+
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ADDRESS_WARNING);
+  }
+
+  public void testBackChannelLogoutFromAnIPv6AddressListedInAnotherFormReachesTheChain() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "::1");
+    SAML2LogoutFilter filter = startFilter(validationFirst());
+    receiveBackChannelLogoutRequest("0:0:0:0:0:0:0:1");
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
@@ -638,6 +674,13 @@ public class SAML2LogoutFilterTest extends TestCase {
     filter.doFilter(request, response, mock(FilterChain.class));
 
     assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_PARAMETER_WARNING);
+  }
+
+  private void receiveBackChannelLogoutRequest(String remoteAddress) throws Exception {
+    receivePortalLogoutRequest("POST");
+    when(request.getRemoteAddr()).thenReturn(remoteAddress);
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(SamlResponseFixture.postBinding(fixture().signedLogoutRequest()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
   }
 
   private SamlResponseFixture fixture() throws Exception {

@@ -442,7 +442,7 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
     String samlRequest = request.getParameter(GeneralConstants.SAML_REQUEST_KEY);
     // The back-channel logout is handled only when it is enabled
     if (SAMLMessageChecks.isBackChannelLogoutRefused(request)) {
-      refuseSAMLMessage(response, SAMLMessageChecks.BACK_CHANNEL_LOGOUT_DISABLED_WARNING);
+      refuseSAMLMessage(response, SAMLMessageChecks.backChannelLogoutRefusalWarning());
       return false;
     }
     // A signed redirect message is processed only as its query string carries it

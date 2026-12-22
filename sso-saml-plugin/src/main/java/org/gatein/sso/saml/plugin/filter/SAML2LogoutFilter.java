@@ -164,7 +164,7 @@ public class SAML2LogoutFilter extends SPFilter implements SSOInterceptor {
     if (StringUtils.isNotEmpty(samlResponse) && SAMLMessageChecks.carriesBackChannelLogoutParameter(request)) {
       warning = SAMLMessageChecks.RESPONSE_PARAMETER_WARNING;
     } else if (StringUtils.isNotEmpty(samlRequest) && SAMLMessageChecks.isBackChannelLogoutRefused(request)) {
-      warning = SAMLMessageChecks.BACK_CHANNEL_LOGOUT_DISABLED_WARNING;
+      warning = SAMLMessageChecks.backChannelLogoutRefusalWarning();
     } else if ((StringUtils.isNotEmpty(samlRequest) || StringUtils.isNotEmpty(samlResponse))
         && SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
       warning = SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING;

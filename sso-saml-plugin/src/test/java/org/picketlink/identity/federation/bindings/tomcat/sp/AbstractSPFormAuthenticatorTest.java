@@ -79,6 +79,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
   @Override
   protected void setUp() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).addAppender(errors);
     checksLog.start();
     request = mock(Request.class);
@@ -93,6 +94,7 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
   @Override
   protected void tearDown() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
+    System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY);
     Logger.getLogger(PicketLinkLogger.class.getPackage().getName()).removeAppender(errors);
     checksLog.stop();
   }
@@ -274,6 +276,8 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
 
   public void testLogoutRequestWithLogoutParameterReachesTheHandlersWhenBackChannelLogoutIsEnabled() throws Exception {
     System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.1, 192.0.2.10");
+    when(request.getRemoteAddr()).thenReturn("192.0.2.10");
     RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
     authenticator.matches = false;
     SAML2Handler handler = mock(SAML2Handler.class);
@@ -288,6 +292,29 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
     assertTrue(errors.warnings.isEmpty());
     assertFalse(authenticator.saml2Handled);
+  }
+
+  public void testBackChannelLogoutWithoutAllowedAddressIsRefused() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    assertBackChannelLogoutRefusedForItsAddress("192.0.2.10");
+  }
+
+  public void testBackChannelLogoutFromAnAddressNotListedIsRefused() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "192.0.2.1,2001:db8::1");
+    assertBackChannelLogoutRefusedForItsAddress("192.0.2.10");
+  }
+
+  public void testBackChannelLogoutFromAnIPv6AddressListedInAnotherFormReachesTheHandlers() throws Exception {
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY, "true");
+    System.setProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ALLOWED_ADDRESSES_PROPERTY, "::1");
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    SAML2Handler handler = receiveBackChannelLogoutRequest(authenticator, "0:0:0:0:0:0:0:1");
+
+    assertEquals("PASSED", authenticator.authenticateExtended(request, response));
+    verify(handler).handleRequestType(any(), any());
+    verify(response, never()).sendError(HttpServletResponse.SC_FORBIDDEN);
+    assertTrue(errors.warnings.isEmpty());
   }
 
   public void testLogoutRequestWithLogoutParameterByPostIsRefusedByDefault() throws Exception {
@@ -576,6 +603,28 @@ public class AbstractSPFormAuthenticatorTest extends TestCase {
     assertEquals("FAILED", authenticator.authenticateExtended(request, response));
     assertTrue(authenticator.loggedOut);
     assertFalse(authenticator.authenticate(request, response));
+  }
+
+  private SAML2Handler receiveBackChannelLogoutRequest(RestoringAuthenticator authenticator, String remoteAddress) throws Exception {
+    authenticator.matches = false;
+    SAML2Handler handler = mock(SAML2Handler.class);
+    authenticator.handleRequestsWith(handler);
+    when(request.getMethod()).thenReturn("POST");
+    when(request.getRemoteAddr()).thenReturn(remoteAddress);
+    when(request.getUserPrincipal()).thenReturn(mock(Principal.class));
+    when(request.getParameter(GeneralConstants.SAML_REQUEST_KEY)).thenReturn(plain(logoutRequestXml()));
+    when(request.getParameter(LOGOUT_PARAMETER)).thenReturn(LOGOUT_PARAMETER);
+    return handler;
+  }
+
+  private void assertBackChannelLogoutRefusedForItsAddress(String remoteAddress) throws Exception {
+    RestoringAuthenticator authenticator = new RestoringAuthenticator("PASSED");
+    SAML2Handler handler = receiveBackChannelLogoutRequest(authenticator, remoteAddress);
+
+    assertRefused(authenticator);
+    assertEquals(List.of("SAML message refused: back-channel logout is not allowed from this address "
+        + "(gatein.sso.saml.backchannel.logout.allowed.addresses)."), errors.warnings);
+    verifyNoInteractions(handler);
   }
 
   private void assertRefused(RestoringAuthenticator authenticator) throws IOException {
