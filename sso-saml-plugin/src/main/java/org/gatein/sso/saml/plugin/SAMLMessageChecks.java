@@ -157,6 +157,48 @@ public final class SAMLMessageChecks {
            && !isCarriedOnlyByTheQueryString(request, parameters);
   }
 
+  /**
+   * Tells whether a SAML request parameter holds a logout request: it is
+   * decoded with the binding and parsed the way the processing of the request
+   * does. The handler chain of the service provider acts on a logout request
+   * only.
+   *
+   * @param samlRequest the value of the SAML request parameter
+   * @param postBinding true if the request is carried by the POST binding
+   * @return true if the parameter holds a message whose root is a logout
+   *         request
+   */
+  public static boolean isLogoutRequest(String samlRequest, boolean postBinding) {
+    try {
+      InputStream dataStream = postBinding ? PostBindingUtil.base64DecodeAsStream(samlRequest)
+                                           : RedirectBindingUtil.base64DeflateDecode(samlRequest);
+      return new SAML2Request().getSAML2ObjectFromStream(dataStream) instanceof LogoutRequestType;
+    } catch (Exception e) {
+      LOG.debug("The SAML message cannot be read.", e);
+      return false;
+    }
+  }
+
+  /**
+   * Tells whether a SAML response parameter holds a SAML response: it is
+   * decoded with the binding and parsed the way the processing of the response
+   * does.
+   *
+   * @param samlResponse the value of the SAML response parameter
+   * @param postBinding true if the response is carried by the POST binding
+   * @return true if the parameter holds a message whose root is a SAML response
+   */
+  public static boolean isSAMLResponse(String samlResponse, boolean postBinding) {
+    try {
+      InputStream dataStream = postBinding ? PostBindingUtil.base64DecodeAsStream(samlResponse)
+                                           : RedirectBindingUtil.base64DeflateDecode(samlResponse);
+      return new SAML2Response().getSAML2ObjectFromStream(dataStream) instanceof StatusResponseType;
+    } catch (Exception e) {
+      LOG.debug("The SAML message cannot be read.", e);
+      return false;
+    }
+  }
+
   private static boolean isCarriedOnlyByTheQueryString(HttpServletRequest request, Map<String, String[]> parameters) {
     String queryString = request.getQueryString();
     if (!"GET".equals(request.getMethod()) || queryString == null) {
@@ -245,48 +287,6 @@ public final class SAMLMessageChecks {
       count++;
     }
     return count;
-  }
-
-  /**
-   * Tells whether a SAML request parameter holds a logout request: it is
-   * decoded with the binding and parsed the way the processing of the request
-   * does. The handler chain of the service provider acts on a logout request
-   * only.
-   *
-   * @param samlRequest the value of the SAML request parameter
-   * @param postBinding true if the request is carried by the POST binding
-   * @return true if the parameter holds a message whose root is a logout
-   *         request
-   */
-  public static boolean isLogoutRequest(String samlRequest, boolean postBinding) {
-    try {
-      InputStream dataStream = postBinding ? PostBindingUtil.base64DecodeAsStream(samlRequest)
-                                           : RedirectBindingUtil.base64DeflateDecode(samlRequest);
-      return new SAML2Request().getSAML2ObjectFromStream(dataStream) instanceof LogoutRequestType;
-    } catch (Exception e) {
-      LOG.debug("The SAML message cannot be read.", e);
-      return false;
-    }
-  }
-
-  /**
-   * Tells whether a SAML response parameter holds a SAML response: it is
-   * decoded with the binding and parsed the way the processing of the response
-   * does.
-   *
-   * @param samlResponse the value of the SAML response parameter
-   * @param postBinding true if the response is carried by the POST binding
-   * @return true if the parameter holds a message whose root is a SAML response
-   */
-  public static boolean isSAMLResponse(String samlResponse, boolean postBinding) {
-    try {
-      InputStream dataStream = postBinding ? PostBindingUtil.base64DecodeAsStream(samlResponse)
-                                           : RedirectBindingUtil.base64DeflateDecode(samlResponse);
-      return new SAML2Response().getSAML2ObjectFromStream(dataStream) instanceof StatusResponseType;
-    } catch (Exception e) {
-      LOG.debug("The SAML message cannot be read.", e);
-      return false;
-    }
   }
 
 }
