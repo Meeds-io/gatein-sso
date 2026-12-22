@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.gatein.sso.saml.plugin.LogCapture;
 import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.gatein.sso.saml.plugin.SamlResponseFixture;
 import org.mockito.internal.verification.VerificationModeFactory;
@@ -79,14 +80,18 @@ public class SAML2LogoutFilterTest extends TestCase {
 
   private final Map<String, Object> sessionAttributes = new HashMap<>();
 
+  private final LogCapture          filterLog         = new LogCapture(SAML2LogoutFilter.class);
+
   @Override
   protected void setUp() throws Exception {
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     SamlResponseFixture.RecordingHandler.clear();
+    filterLog.start();
   }
 
   @Override
   protected void tearDown() throws Exception {
+    filterLog.stop();
     System.clearProperty(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_ENABLED_PROPERTY);
     if (directory != null) {
       try (Stream<Path> files = Files.walk(directory)) {
@@ -272,7 +277,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.REQUEST_KIND_WARNING);
   }
 
   public void testAuthenticationRequestInRequestParameterByGetIsRefused() throws Exception {
@@ -282,7 +287,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.REQUEST_KIND_WARNING);
   }
 
   public void testSignedLogoutRequestByPostReachesTheOtherHandlersWhenValidationIsConfiguredLast() throws Exception {
@@ -384,7 +389,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_KIND_WARNING);
   }
 
   public void testSAML11ResponseByGetIsRefused() throws Exception {
@@ -394,7 +399,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_KIND_WARNING);
   }
 
   public void testSignedRedirectRequestSentByPostIsRefused() throws Exception {
@@ -407,7 +412,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithTheOtherMessageParameterIsRefused() throws Exception {
@@ -424,7 +429,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithADuplicatedMessageParameterIsRefused() throws Exception {
@@ -441,7 +446,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithADuplicatedSignatureIsRefused() throws Exception {
@@ -457,7 +462,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
@@ -470,7 +475,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithALookAlikeParameterNameIsRefused() throws Exception {
@@ -483,7 +488,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithAnEncodedParameterNameIsRefused() throws Exception {
@@ -496,7 +501,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectResponseByGetReachesTheOtherHandlers() throws Exception {
@@ -522,7 +527,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectResponseWhoseParameterDiffersFromTheQueryIsRefused() throws Exception {
@@ -535,7 +540,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testLogoutRequestInResponseParameterByPostIsRefused() throws Exception {
@@ -545,7 +550,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_KIND_WARNING);
   }
 
   public void testLogoutRequestInResponseParameterByGetIsRefused() throws Exception {
@@ -555,7 +560,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_KIND_WARNING);
   }
 
   public void testResponseInRequestParameterByPostIsRefused() throws Exception {
@@ -565,7 +570,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.REQUEST_KIND_WARNING);
   }
 
   public void testResponseInRequestParameterByGetIsRefused() throws Exception {
@@ -575,7 +580,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.REQUEST_KIND_WARNING);
   }
 
   public void testLogoutResponseInRequestParameterByPostIsRefused() throws Exception {
@@ -585,7 +590,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.REQUEST_KIND_WARNING);
   }
 
   public void testLogoutRequestWithLogoutParameterIsRefusedByDefault() throws Exception {
@@ -596,7 +601,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_DISABLED_WARNING);
   }
 
   public void testLogoutRequestWithLogoutParameterIsRefusedWhenBackChannelLogoutIsDisabled() throws Exception {
@@ -608,7 +613,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.BACK_CHANNEL_LOGOUT_DISABLED_WARNING);
   }
 
   public void testLogoutRequestWithLogoutParameterReachesTheChainWhenBackChannelLogoutIsEnabled() throws Exception {
@@ -632,7 +637,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.RESPONSE_PARAMETER_WARNING);
   }
 
   private SamlResponseFixture fixture() throws Exception {
@@ -707,7 +712,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithADuplicatedRelayStateIsRefused() throws Exception {
@@ -724,7 +729,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   public void testSignedRedirectRequestWithARelayStateOutsideTheQueryIsRefused() throws Exception {
@@ -737,7 +742,7 @@ public class SAML2LogoutFilterTest extends TestCase {
 
     filter.doFilter(request, response, mock(FilterChain.class));
 
-    assertRefusedWithForbiddenStatus();
+    assertRefusedWithForbiddenStatus(SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
   }
 
   /**
@@ -823,9 +828,10 @@ public class SAML2LogoutFilterTest extends TestCase {
 
   /**
    * The filter refuses the message with a forbidden status before the chain
-   * processes it
+   * processes it, and logs the warning of the refusal
    */
-  private void assertRefusedWithForbiddenStatus() throws Exception {
+  private void assertRefusedWithForbiddenStatus(String warning) throws Exception {
+    assertEquals(List.of(warning), filterLog.warnings());
     assertTrue(SamlResponseFixture.RecordingHandler.handled().isEmpty());
     verify(response).sendError(HttpServletResponse.SC_FORBIDDEN);
     verify(errorPage, never()).forward(any(), any());

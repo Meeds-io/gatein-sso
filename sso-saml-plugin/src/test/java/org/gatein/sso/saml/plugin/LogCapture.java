@@ -75,6 +75,13 @@ public class LogCapture {
   }
 
   /**
+   * @return the messages logged at warning level
+   */
+  public List<String> warnings() {
+    return messages(event -> event.getLevel() == Level.WARN);
+  }
+
+  /**
    * @return the messages logged at debug level
    */
   public List<String> debugs() {
