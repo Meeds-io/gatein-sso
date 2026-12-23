@@ -18,11 +18,14 @@
  */
 package org.gatein.sso.saml.plugin;
 
+import static org.mockito.Mockito.when;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigInteger;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,8 +42,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -48,12 +53,16 @@ import java.util.zip.DeflaterOutputStream;
 import javax.xml.crypto.dsig.DigestMethod;
 import javax.xml.crypto.dsig.SignatureMethod;
 
+import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.common.util.DocumentUtil;
 import org.picketlink.identity.federation.api.saml.v2.sig.SAML2Signature;
 import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2HandlerRequest;
 import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2HandlerResponse;
 import org.picketlink.identity.federation.web.handlers.saml2.BaseSAML2Handler;
+import org.picketlink.identity.federation.web.util.RedirectBindingSignatureUtil;
 import org.w3c.dom.Document;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The key material, the service provider configuration and the SAML messages
@@ -79,16 +88,36 @@ public final class SamlResponseFixture {
 
   private static final String SAML_ASSERTION   = "urn:oasis:names:tc:SAML:2.0:assertion";
 
+  /**
+   * The class name of the handler that signs the user in
+   */
+  public static final String  AUTHENTICATION_HANDLER = "org.picketlink.identity.federation.web.handlers.saml2.SAML2AuthenticationHandler";
+
+  /**
+   * The class name of the handler that validates the signature of a message
+   */
+  public static final String  VALIDATION_HANDLER = "org.picketlink.identity.federation.web.handlers.saml2.SAML2SignatureValidationHandler";
+
+  /**
+   * The class name of the handler that records the messages that reach it
+   */
+  public static final String  RECORDING_HANDLER = RecordingHandler.class.getName();
+
   private final KeyPair       identityKeys;
 
   private final KeyPair       untrustedKeys;
 
   private final Path          configurationFile;
 
-  private SamlResponseFixture(KeyPair identityKeys, KeyPair untrustedKeys, Path configurationFile) {
+  private final Path          keyStoreFile;
+
+  private int                 configurations;
+
+  private SamlResponseFixture(KeyPair identityKeys, KeyPair untrustedKeys, Path configurationFile, Path keyStoreFile) {
     this.identityKeys = identityKeys;
     this.untrustedKeys = untrustedKeys;
     this.configurationFile = configurationFile;
+    this.keyStoreFile = keyStoreFile;
   }
 
   /**
@@ -120,8 +149,10 @@ public final class SamlResponseFixture {
     }
 
     Path configurationFile = directory.resolve("picketlink-sp.xml");
-    Files.writeString(configurationFile, configuration(keyStoreFile), StandardCharsets.UTF_8);
-    return new SamlResponseFixture(identityKeys, untrustedKeys, configurationFile);
+    Files.writeString(configurationFile,
+                      configuration(keyStoreFile, true, AUTHENTICATION_HANDLER, VALIDATION_HANDLER, RECORDING_HANDLER),
+                      StandardCharsets.UTF_8);
+    return new SamlResponseFixture(identityKeys, untrustedKeys, configurationFile, keyStoreFile);
   }
 
   /**
@@ -130,6 +161,60 @@ public final class SamlResponseFixture {
    */
   public String configurationFile() {
     return configurationFile.toString();
+  }
+
+  /**
+   * Writes another service provider configuration, that uses the same key
+   * store as {@link #configurationFile()}.
+   *
+   * @param supportsSignatures true if the service provider supports signatures
+   * @param handlers the class names of the handlers, in the order of the
+   *          configuration
+   * @return the path of the generated service provider configuration
+   * @throws IOException when the file cannot be written
+   */
+  public String configurationFile(boolean supportsSignatures, String... handlers) throws IOException {
+    Path file = configurationFile.resolveSibling("picketlink-sp-" + (++configurations) + ".xml");
+    Files.writeString(file, configuration(keyStoreFile, supportsSignatures, handlers), StandardCharsets.UTF_8);
+    return file.toString();
+  }
+
+  /**
+   * Writes a service provider configuration that lists no handler, so that the
+   * handlers come from the handlers file of the web application, which
+   * {@link #handlersFile(String...)} builds.
+   *
+   * @param supportsSignatures true if the service provider supports signatures
+   * @return the path of the generated service provider configuration
+   * @throws IOException when the file cannot be written
+   */
+  public String configurationFileWithoutHandlers(boolean supportsSignatures) throws IOException {
+    Path file = configurationFile.resolveSibling("picketlink-sp-" + (++configurations) + ".xml");
+    Files.writeString(file, configuration(keyStoreFile, supportsSignatures, (String[]) null), StandardCharsets.UTF_8);
+    return file.toString();
+  }
+
+  /**
+   * @param handlers the class names of the handlers, in the order of the file
+   * @return the content of a handlers file of a web application
+   */
+  public static String handlersFile(String... handlers) {
+    return handlers(handlers);
+  }
+
+  /**
+   * @return a response of the SAML 1.1 protocol
+   */
+  public static String saml11Response() {
+    return "<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:1.0:protocol\" "
+        + "ResponseID=\"_response1\" MajorVersion=\"1\" MinorVersion=\"1\" IssueInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:Assertion xmlns:saml=\"urn:oasis:names:tc:SAML:1.0:assertion\" AssertionID=\"_assertion1\" "
+        + "MajorVersion=\"1\" MinorVersion=\"1\" Issuer=\"idp\" IssueInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:AuthenticationStatement AuthenticationMethod=\"urn:oasis:names:tc:SAML:1.0:am:password\" "
+        + "AuthenticationInstant=\"2026-01-01T00:00:00Z\">"
+        + "<saml:Subject><saml:NameIdentifier>" + USER + "</saml:NameIdentifier></saml:Subject>"
+        + "</saml:AuthenticationStatement>"
+        + "</saml:Assertion></samlp:Response>";
   }
 
   /**
@@ -180,10 +265,144 @@ public final class SamlResponseFixture {
     return sign(logoutRequest(), identityKeys);
   }
 
+  /**
+   * @return a logout response of the identity provider, signed with the key
+   *         that the service provider trusts
+   * @throws Exception when the response cannot be signed
+   */
+  public String signedLogoutResponse() throws Exception {
+    return sign(logoutResponse(), identityKeys);
+  }
+
+  /**
+   * @return a logout request of the identity provider that carries no
+   *         signature
+   */
+  public String unsignedLogoutRequest() {
+    return logoutRequest();
+  }
+
+  /**
+   * @return an authentication request, which carries no signature
+   */
+  public String unsignedAuthenticationRequest() {
+    return "<samlp:AuthnRequest xmlns:samlp=\"" + SAML_PROTOCOL + "\" xmlns:saml=\"" + SAML_ASSERTION + "\" "
+        + "ID=\"_authn1\" Version=\"2.0\" IssueInstant=\"" + Instant.now() + "\">"
+        + "<saml:Issuer>idp</saml:Issuer></samlp:AuthnRequest>";
+  }
+
+  /**
+   * @param xml a SAML request
+   * @return the query string of a request of the redirect binding, with the
+   *         signature in the query string (parameters SAMLRequest, SigAlg and
+   *         Signature), made with the key that the service provider trusts
+   * @throws Exception when the query string cannot be signed
+   */
+  public String signedRedirectQuery(String xml) throws Exception {
+    return redirectQuery(xml, identityKeys);
+  }
+
+  /**
+   * @param xml a SAML request
+   * @param relayState the relay state, signed with the request
+   * @return the query string of a request of the redirect binding, with the
+   *         relay state and the signature in the query string, made with the key
+   *         that the service provider trusts
+   * @throws Exception when the query string cannot be signed
+   */
+  public String signedRedirectQuery(String xml, String relayState) throws Exception {
+    String urlEncodedRequest = URLEncoder.encode(redirectBinding(xml), StandardCharsets.UTF_8);
+    String urlEncodedRelayState = URLEncoder.encode(relayState, StandardCharsets.UTF_8);
+    return RedirectBindingSignatureUtil.getSAMLRequestURLWithSignature(urlEncodedRequest,
+                                                                       urlEncodedRelayState,
+                                                                       identityKeys.getPrivate());
+  }
+
+  /**
+   * @param xml a SAML request
+   * @return the query string of a request of the redirect binding, with the
+   *         signature in the query string, made with a key that the service
+   *         provider does not trust
+   * @throws Exception when the query string cannot be signed
+   */
+  public String redirectQuerySignedWithUntrustedKey(String xml) throws Exception {
+    return redirectQuery(xml, untrustedKeys);
+  }
+
+  /**
+   * @param xml a SAML response
+   * @return the query string of a response of the redirect binding, with the
+   *         signature in the query string, made with the key that the service
+   *         provider trusts
+   * @throws Exception when the query string cannot be signed
+   */
+  public String signedRedirectResponseQuery(String xml) throws Exception {
+    String urlEncodedResponse = URLEncoder.encode(redirectBinding(xml), StandardCharsets.UTF_8);
+    return RedirectBindingSignatureUtil.getSAMLResponseURLWithSignature(urlEncodedResponse, null, identityKeys.getPrivate());
+  }
+
+  /**
+   * @param name the name of a parameter
+   * @param value the value of the parameter
+   * @return the parameter as a query string carries it, its value encoded
+   */
+  public static String queryParameter(String name, String value) {
+    return name + "=" + URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  /**
+   * @param messageName the name of the parameter that carries the message
+   * @param message the value of the parameter
+   * @return the parameters that a container reports for a message of the
+   *         redirect binding that carries its signature: the message, the
+   *         signature algorithm and the signature, whose values are not read
+   */
+  public static Map<String, String[]> redirectParameters(String messageName, String message) {
+    Map<String, String[]> parameters = new HashMap<>();
+    parameters.put(messageName, new String[] { message });
+    parameters.put(GeneralConstants.SAML_SIG_ALG_REQUEST_KEY, new String[] { "" });
+    parameters.put(GeneralConstants.SAML_SIGNATURE_REQUEST_KEY, new String[] { "" });
+    return parameters;
+  }
+
+  /**
+   * Makes a request report its method, its query string and its parameters, the
+   * ones of the query string and of the body together, the way a container
+   * does.
+   *
+   * @param request a mock of a request
+   * @param method the HTTP method
+   * @param queryString the raw query string
+   * @param parameters the values of the parameters by name
+   */
+  public static void receive(HttpServletRequest request, String method, String queryString, Map<String, String[]> parameters) {
+    when(request.getMethod()).thenReturn(method);
+    when(request.getQueryString()).thenReturn(queryString);
+    when(request.getParameterMap()).thenReturn(parameters);
+    for (Map.Entry<String, String[]> parameter : parameters.entrySet()) {
+      String[] values = parameter.getValue();
+      when(request.getParameterValues(parameter.getKey())).thenReturn(values);
+      when(request.getParameter(parameter.getKey())).thenReturn(values.length == 0 ? null : values[0]);
+    }
+  }
+
+  private static String redirectQuery(String xml, KeyPair keys) throws Exception {
+    String urlEncodedRequest = URLEncoder.encode(redirectBinding(xml), StandardCharsets.UTF_8);
+    return RedirectBindingSignatureUtil.getSAMLRequestURLWithSignature(urlEncodedRequest, null, keys.getPrivate());
+  }
+
   private static String logoutRequest() {
     return "<samlp:LogoutRequest xmlns:samlp=\"" + SAML_PROTOCOL + "\" xmlns:saml=\"" + SAML_ASSERTION + "\" "
         + "ID=\"_logout1\" Version=\"2.0\" IssueInstant=\"" + Instant.now() + "\">"
         + "<saml:Issuer>idp</saml:Issuer><saml:NameID>" + USER + "</saml:NameID></samlp:LogoutRequest>";
+  }
+
+  private static String logoutResponse() {
+    return "<samlp:LogoutResponse xmlns:samlp=\"" + SAML_PROTOCOL + "\" xmlns:saml=\"" + SAML_ASSERTION + "\" "
+        + "ID=\"_logoutresponse1\" Version=\"2.0\" IssueInstant=\"" + Instant.now() + "\" Destination=\""
+        + SERVICE_URL + "\"><saml:Issuer>idp</saml:Issuer>"
+        + "<samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status>"
+        + "</samlp:LogoutResponse>";
   }
 
   /**
@@ -217,10 +436,18 @@ public final class SamlResponseFixture {
     return DocumentUtil.getDocumentAsString(document);
   }
 
-  private static String configuration(Path keyStoreFile) {
+  private static String handlers(String... handlers) {
+    StringBuilder handlerList = new StringBuilder();
+    for (String handler : handlers) {
+      handlerList.append("<Handler class=\"").append(handler).append("\"/>");
+    }
+    return "<Handlers xmlns=\"urn:picketlink:identity-federation:handler:config:2.1\">" + handlerList + "</Handlers>";
+  }
+
+  private static String configuration(Path keyStoreFile, boolean supportsSignatures, String... handlers) {
     return "<PicketLink xmlns=\"urn:picketlink:identity-federation:config:2.1\">"
         + "<PicketLinkSP xmlns=\"urn:picketlink:identity-federation:config:1.0\" ServerEnvironment=\"tomcat\" "
-        + "BindingType=\"POST\" SupportsSignatures=\"true\" LogOutPage=\"/\">"
+        + "BindingType=\"POST\" SupportsSignatures=\"" + supportsSignatures + "\" LogOutPage=\"/\">"
         + "<IdentityURL>" + SERVICE_URL + "</IdentityURL>"
         + "<ServiceURL>" + SERVICE_URL + "</ServiceURL>"
         + "<KeyProvider ClassName=\"org.picketlink.identity.federation.core.impl.KeyStoreKeyManager\">"
@@ -230,11 +457,8 @@ public final class SamlResponseFixture {
         + "<Auth Key=\"SigningKeyAlias\" Value=\"" + SERVICE_ALIAS + "\"/>"
         + "<ValidatingAlias Key=\"localhost\" Value=\"" + IDENTITY_ALIAS + "\"/>"
         + "</KeyProvider></PicketLinkSP>"
-        + "<Handlers xmlns=\"urn:picketlink:identity-federation:handler:config:2.1\">"
-        + "<Handler class=\"org.picketlink.identity.federation.web.handlers.saml2.SAML2AuthenticationHandler\"/>"
-        + "<Handler class=\"org.picketlink.identity.federation.web.handlers.saml2.SAML2SignatureValidationHandler\"/>"
-        + "<Handler class=\"" + RecordingHandler.class.getName() + "\"/>"
-        + "</Handlers></PicketLink>";
+        + (handlers == null ? "" : handlers(handlers))
+        + "</PicketLink>";
   }
 
   private static String escape(String value) {
@@ -299,8 +523,9 @@ public final class SamlResponseFixture {
   }
 
   /**
-   * A handler placed last in the chain, after the signature validation
-   * handler: it records the type of each SAML message that reaches it.
+   * A handler that records the type of each SAML message that reaches it: a
+   * test places it in the chain, before or after the signature validation
+   * handler.
    */
   public static class RecordingHandler extends BaseSAML2Handler {
 

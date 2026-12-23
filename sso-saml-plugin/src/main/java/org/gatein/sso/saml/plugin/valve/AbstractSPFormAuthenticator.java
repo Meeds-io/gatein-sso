@@ -43,6 +43,7 @@ import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.services.organization.Query;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserHandler;
+import org.gatein.sso.saml.plugin.SAMLMessageChecks;
 import org.picketlink.common.ErrorCodes;
 import org.picketlink.common.constants.GeneralConstants;
 import org.picketlink.common.constants.JBossSAMLConstants;
@@ -54,7 +55,6 @@ import org.picketlink.common.util.DocumentUtil;
 import org.picketlink.common.util.StringUtil;
 import org.picketlink.config.federation.AuthPropertyType;
 import org.picketlink.config.federation.KeyProviderType;
-import org.picketlink.identity.federation.api.saml.v2.request.SAML2Request;
 import org.picketlink.identity.federation.bindings.tomcat.sp.holder.ServiceProviderSAMLContext;
 import org.picketlink.identity.federation.core.audit.PicketLinkAuditEvent;
 import org.picketlink.identity.federation.core.audit.PicketLinkAuditEventType;
@@ -63,9 +63,7 @@ import org.picketlink.identity.federation.core.saml.v2.holders.DestinationInfoHo
 import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2Handler;
 import org.picketlink.identity.federation.core.saml.v2.interfaces.SAML2HandlerResponse;
 import org.picketlink.identity.federation.core.util.CoreConfigUtil;
-import org.picketlink.identity.federation.saml.v2.protocol.RequestAbstractType;
 import org.picketlink.identity.federation.web.core.HTTPContext;
-import org.picketlink.identity.federation.web.handlers.saml2.SAML2LogOutHandler;
 import org.picketlink.identity.federation.web.process.ServiceProviderBaseProcessor;
 import org.picketlink.identity.federation.web.process.ServiceProviderSAMLRequestProcessor;
 import org.picketlink.identity.federation.web.process.ServiceProviderSAMLResponseProcessor;
@@ -473,11 +471,21 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
    */
   private boolean handleSAMLRequest(Request request, Response response, LoginConfig loginConfig) throws IOException {
     String samlRequest = request.getParameter(GeneralConstants.SAML_REQUEST_KEY);
+    // The back-channel logout is handled only when it is enabled and comes from a listed address
+    if (SAMLMessageChecks.isBackChannelLogoutRefused(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.backChannelLogoutRefusalWarning());
+      return false;
+    }
+    // A signed redirect message is processed only as its query string carries it
+    if (SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
+      return false;
+    }
     // The check and the processing of the request decode it with this binding
     boolean postBinding = "POST".equals(request.getMethod());
-    // Only a SAML request is handled here: any other message is refused
-    if (!isSAMLRequest(samlRequest, postBinding)) {
-      refuseSAMLMessage(response, "SAML message refused: unexpected kind for the SAML request parameter.");
+    // Only a logout request is handled here: any other message is refused
+    if (!SAMLMessageChecks.isLogoutRequest(samlRequest, postBinding)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.REQUEST_KIND_WARNING);
       return false;
     }
     HTTPContext httpContext = new HTTPContext(request, response, context.getServletContext());
@@ -512,25 +520,6 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
     return localAuthentication(request, response, loginConfig);
   }
 
-  /**
-   * Tells whether a SAML request parameter holds a SAML request: it is decoded
-   * with the binding and parsed the way the processing of the request does.
-   *
-   * @param samlRequest the value of the SAML request parameter
-   * @param postBinding true if the request is carried by the POST binding
-   * @return true if the parameter holds a message whose root is a SAML request
-   */
-  private boolean isSAMLRequest(String samlRequest, boolean postBinding) {
-    try {
-      InputStream dataStream = postBinding ? PostBindingUtil.base64DecodeAsStream(samlRequest)
-                                           : RedirectBindingUtil.base64DeflateDecode(samlRequest);
-      return new SAML2Request().getSAML2ObjectFromStream(dataStream) instanceof RequestAbstractType;
-    } catch (Exception e) {
-      logger.samlResponseFromIDPParsingFailed();
-      return false;
-    }
-  }
-
   private Document toSAMLResponseDocument(String samlResponse, boolean isPostBinding) throws ParsingException {
     try {
       InputStream dataStream;
@@ -562,8 +551,13 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
       throw new IOException(ErrorCodes.VALIDATION_CHECK_FAILED);
     }
 
-    if (request.getParameter(SAML2LogOutHandler.BACK_CHANNEL_LOGOUT) != null) {
-      refuseSAMLMessage(response, "SAML message refused: unexpected parameter for a SAML response.");
+    if (SAMLMessageChecks.carriesBackChannelLogoutParameter(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.RESPONSE_PARAMETER_WARNING);
+      return AuthenticationResult.FAILED;
+    }
+    // A signed redirect message is processed only as its query string carries it
+    if (SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING);
       return AuthenticationResult.FAILED;
     }
 
@@ -572,6 +566,11 @@ public abstract class AbstractSPFormAuthenticator extends BaseFormAuthenticator 
     // A SAML response other than SAML 2.0 signs no one in
     if (!isSAML2Response(request, postBinding)) {
       refuseSAMLMessage(response, "A SAML response that is not SAML 2.0 is refused.");
+      return AuthenticationResult.FAILED;
+    }
+    // Only a SAML response is handled here: any other message is refused
+    if (!SAMLMessageChecks.isSAMLResponse(request.getParameter(GeneralConstants.SAML_RESPONSE_KEY), postBinding)) {
+      refuseSAMLMessage(response, SAMLMessageChecks.RESPONSE_KIND_WARNING);
       return AuthenticationResult.FAILED;
     }
 

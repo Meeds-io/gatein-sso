@@ -23,7 +23,13 @@ import java.io.IOException;
 import org.apache.commons.lang3.StringUtils;
 import org.gatein.sso.agent.filter.api.SSOInterceptor;
 import org.gatein.sso.agent.filter.api.SSOInterceptorInitializationContext;
+import org.gatein.sso.saml.plugin.SAMLHandlerChainOrder;
+import org.gatein.sso.saml.plugin.SAMLMessageChecks;
+import org.picketlink.common.constants.GeneralConstants;
+import org.picketlink.config.federation.PicketLinkType;
+import org.picketlink.config.federation.handler.Handlers;
 import org.picketlink.identity.federation.web.filters.SPFilter;
+import org.picketlink.identity.federation.web.util.ConfigurationUtil;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
@@ -100,6 +106,9 @@ public class SAML2LogoutFilter extends SPFilter implements SSOInterceptor {
           }
         };
         // Step 1 : End - logout from the IDP (redirect to IDP logout URL)
+        if (refuseSAMLMessage(request, response)) {
+          return;
+        }
         super.doFilter(requestWrapper, servletResponse, new EmptyFilterChain());
         request.getSession().setAttribute(SAML_LOGOUT_ATTRIBUTE, request.getRequestURI());
       } else {
@@ -119,6 +128,58 @@ public class SAML2LogoutFilter extends SPFilter implements SSOInterceptor {
       // Regular request
       filterChain.doFilter(servletRequest, servletResponse);
     }
+  }
+
+  /**
+   * Orders the handlers so that the signature validation handlers come first,
+   * whatever their position and whether they come from the configuration or,
+   * when it lists none, from the handlers file of the web application.
+   * {@inheritDoc}
+   */
+  @Override
+  protected void initializeHandlerChain(PicketLinkType picketLinkType) throws Exception {
+    Handlers handlers = picketLinkType.getHandlers();
+    if (handlers == null) {
+      // The source the parent class reads when the configuration lists no handler
+      handlers = ConfigurationUtil.getHandlers(config.getServletContext()
+                                                     .getResourceAsStream(GeneralConstants.HANDLER_CONFIG_FILE_LOCATION));
+    }
+    picketLinkType.setHandlers(SAMLHandlerChainOrder.signatureValidationFirst(handlers));
+    super.initializeHandlerChain(picketLinkType);
+  }
+
+  /**
+   * Refuses a SAML message that the service provider does not handle: the
+   * client gets a forbidden status and the message is not processed.
+   *
+   * @param request the request that may carry a SAML message
+   * @param response the response that receives the status
+   * @return true if the message is refused
+   * @throws IOException any I/O error while sending the status
+   */
+  private boolean refuseSAMLMessage(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    String warning = null;
+    String samlRequest = request.getParameter(GeneralConstants.SAML_REQUEST_KEY);
+    String samlResponse = request.getParameter(GeneralConstants.SAML_RESPONSE_KEY);
+    if (StringUtils.isNotEmpty(samlResponse) && SAMLMessageChecks.carriesBackChannelLogoutParameter(request)) {
+      warning = SAMLMessageChecks.RESPONSE_PARAMETER_WARNING;
+    } else if (StringUtils.isNotEmpty(samlRequest) && SAMLMessageChecks.isBackChannelLogoutRefused(request)) {
+      warning = SAMLMessageChecks.backChannelLogoutRefusalWarning();
+    } else if ((StringUtils.isNotEmpty(samlRequest) || StringUtils.isNotEmpty(samlResponse))
+        && SAMLMessageChecks.isSignedRedirectMessageRefused(request)) {
+      warning = SAMLMessageChecks.SIGNED_REDIRECT_MESSAGE_WARNING;
+    } else if (StringUtils.isNotEmpty(samlResponse)
+        && !SAMLMessageChecks.isSAMLResponse(samlResponse, "POST".equals(request.getMethod()))) {
+      warning = SAMLMessageChecks.RESPONSE_KIND_WARNING;
+    } else if (StringUtils.isNotEmpty(samlRequest)
+        && !SAMLMessageChecks.isLogoutRequest(samlRequest, "POST".equals(request.getMethod()))) {
+      warning = SAMLMessageChecks.REQUEST_KIND_WARNING;
+    }
+    if (warning != null) {
+      log.warn(warning);
+      response.sendError(HttpServletResponse.SC_FORBIDDEN);
+    }
+    return warning != null;
   }
 
   private static String getPortalLogoutURLFromSession(HttpServletRequest request) {
